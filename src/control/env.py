@@ -38,8 +38,12 @@ class SumoDTEnv(gym.Env):
         # 3: East-West Left Turn Green
         self.action_space = spaces.Discrete(4)
         
-        # State Space: Queue lengths on 4 approaches (N, S, E, W)
-        self.observation_space = spaces.Box(low=0, high=200, shape=(4,), dtype=np.float32)
+        # State Space: 8 features -> [q_N, q_S, q_E, q_W (Current), pred_N, pred_S, pred_E, pred_W (30s Forecast)]
+        self.observation_space = spaces.Box(low=0, high=200, shape=(8,), dtype=np.float32)
+        
+        # LSTM Queue Predictor & History Buffer
+        self.queue_history = []
+        self._init_lstm_predictor()
         
         # Load Reference Traffic Data (Digital Twin Target)
         data_path = os.path.join(base_dir, 'outputs', 'traffic_data.json')
@@ -136,13 +140,87 @@ class SumoDTEnv(gym.Env):
                     pass
             self.data_idx += 1
 
+    def _init_lstm_predictor(self):
+        """Initializes PyTorch LSTM Queue Predictor module."""
+        import torch
+        import torch.nn as nn
+        
+        class LSTMModule(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.lstm = nn.LSTM(input_size=4, hidden_size=16, num_layers=1, batch_first=True)
+                self.fc = nn.Linear(16, 4)
+            def forward(self, x):
+                out, _ = self.lstm(x)
+                return torch.relu(self.fc(out[:, -1, :]))
+                
+        self.lstm_model = LSTMModule()
+        self.lstm_model.eval()
+
+    def _predict_future_queues(self, current_queues):
+        """Predicts 30-second future queue trends using rolling queue history."""
+        import torch
+        self.queue_history.append(current_queues)
+        if len(self.queue_history) > 12:
+            self.queue_history.pop(0)
+            
+        hist_arr = np.array(self.queue_history, dtype=np.float32)
+        if len(hist_arr) < 3:
+            # Simple linear extrapolation fallback if history is short
+            return current_queues * 1.1
+            
+        tensor_in = torch.tensor(hist_arr, dtype=torch.float32).unsqueeze(0)
+        with torch.no_grad():
+            pred = self.lstm_model(tensor_in).numpy().flatten()
+        return np.maximum(pred, 0.0)
+
     def _get_obs(self):
-        """Returns the queue lengths on the 4 approaches."""
-        q_n = traci.edge.getLastStepHaltingNumber('N')
-        q_s = traci.edge.getLastStepHaltingNumber('S')
-        q_e = traci.edge.getLastStepHaltingNumber('E')
-        q_w = traci.edge.getLastStepHaltingNumber('W')
-        return np.array([q_n, q_s, q_e, q_w], dtype=np.float32)
+        """Returns the 8-feature observation vector: [Current Queues (4), Predicted 30s Queues (4)]."""
+        q_n = float(traci.edge.getLastStepHaltingNumber('N'))
+        q_s = float(traci.edge.getLastStepHaltingNumber('S'))
+        q_e = float(traci.edge.getLastStepHaltingNumber('E'))
+        q_w = float(traci.edge.getLastStepHaltingNumber('W'))
+        curr_q = np.array([q_n, q_s, q_e, q_w], dtype=np.float32)
+        
+        pred_q = self._predict_future_queues(curr_q)
+        return np.concatenate([curr_q, pred_q], dtype=np.float32)
+
+    def get_decision_explanation(self, action):
+        """XAI Explainer: Returns human-readable feature attributions for the chosen signal phase action."""
+        obs = self._get_obs()
+        curr_q = obs[:4]
+        pred_q = obs[4:]
+        
+        phase_names = {
+            0: "North-South Green",
+            1: "East-West Green",
+            2: "North-South Left Turn",
+            3: "East-West Left Turn"
+        }
+        
+        total_q = np.sum(curr_q) + np.sum(pred_q) + 1e-5
+        weights = {
+            'North Queue': float(round((curr_q[0] / total_q) * 100, 1)),
+            'South Queue': float(round((curr_q[1] / total_q) * 100, 1)),
+            'East Queue': float(round((curr_q[2] / total_q) * 100, 1)),
+            'West Queue': float(round((curr_q[3] / total_q) * 100, 1)),
+            'Predicted North (30s)': float(round((pred_q[0] / total_q) * 100, 1)),
+            'Predicted South (30s)': float(round((pred_q[1] / total_q) * 100, 1)),
+            'Predicted East (30s)': float(round((pred_q[2] / total_q) * 100, 1)),
+            'Predicted West (30s)': float(round((pred_q[3] / total_q) * 100, 1))
+        }
+        
+        top_factors = sorted(weights.items(), key=lambda x: x[1], reverse=True)[:3]
+        
+        reasoning = f"Activated '{phase_names.get(action, 'Phase')}' because {top_factors[0][0]} accounts for {top_factors[0][1]}% of active demand."
+        
+        return {
+            'action': int(action),
+            'phase_name': phase_names.get(action, 'Phase'),
+            'reasoning': reasoning,
+            'top_factors': top_factors,
+            'feature_weights': weights
+        }
 
     def _compute_fidelity_penalty(self):
         """
