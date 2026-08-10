@@ -107,40 +107,44 @@ RL_LOG_DIR = os.path.join(OUTPUT_DIR, 'rl_logs')
 # --- HELPERS ---
 @st.cache_data(ttl=10)
 def load_rl_metrics():
-    # 1. Try loading from evaluations.npz (tracked in Git, standalone)
-    eval_npz_path = os.path.join(RL_LOG_DIR, 'evaluations.npz')
-    if os.path.exists(eval_npz_path):
-        try:
-            data = np.load(eval_npz_path)
-            timesteps = data['timesteps']
-            results = data['results']
-            mean_rewards = results.mean(axis=1)
-            df = pd.DataFrame({
-                'Timestep': timesteps,
-                'Mean Reward (Penalty)': mean_rewards
-            }).set_index('Timestep')
-            return df
-        except Exception:
-            pass
-
-    # 2. Fallback to EventAccumulator if TensorBoard logs exist
-    if EventAccumulator is not None and os.path.exists(RL_LOG_DIR):
-        subdirs = [os.path.join(RL_LOG_DIR, d) for d in os.listdir(RL_LOG_DIR) if os.path.isdir(os.path.join(RL_LOG_DIR, d))]
-        if subdirs:
-            latest_dir = max(subdirs, key=os.path.getmtime)
+    # 1. Try loading from evaluations.npz in rl_logs_fast or rl_logs
+    for log_dir_name in ['rl_logs_fast', 'rl_logs']:
+        log_dir_path = os.path.join(OUTPUT_DIR, log_dir_name)
+        eval_npz_path = os.path.join(log_dir_path, 'evaluations.npz')
+        if os.path.exists(eval_npz_path):
             try:
-                ea = EventAccumulator(latest_dir)
-                ea.Reload()
-                tags = ea.Tags()['scalars']
-                if 'eval/mean_reward' in tags:
-                    rewards = ea.Scalars('eval/mean_reward')
-                    df = pd.DataFrame({
-                        'Timestep': [r.step for r in rewards],
-                        'Mean Reward (Penalty)': [r.value for r in rewards]
-                    }).set_index('Timestep')
-                    return df
+                data = np.load(eval_npz_path)
+                timesteps = data['timesteps']
+                results = data['results']
+                mean_rewards = results.mean(axis=1)
+                df = pd.DataFrame({
+                    'Timestep': timesteps,
+                    'Mean Reward (Penalty)': mean_rewards
+                }).set_index('Timestep')
+                return df
             except Exception:
                 pass
+
+    # 2. Fallback to EventAccumulator if TensorBoard logs exist
+    for log_dir_name in ['rl_logs_fast', 'rl_logs']:
+        log_dir_path = os.path.join(OUTPUT_DIR, log_dir_name)
+        if EventAccumulator is not None and os.path.exists(log_dir_path):
+            subdirs = [os.path.join(log_dir_path, d) for d in os.listdir(log_dir_path) if os.path.isdir(os.path.join(log_dir_path, d))]
+            if subdirs:
+                latest_dir = max(subdirs, key=os.path.getmtime)
+                try:
+                    ea = EventAccumulator(latest_dir)
+                    ea.Reload()
+                    tags = ea.Tags()['scalars']
+                    if 'eval/mean_reward' in tags:
+                        rewards = ea.Scalars('eval/mean_reward')
+                        df = pd.DataFrame({
+                            'Timestep': [r.step for r in rewards],
+                            'Mean Reward (Penalty)': [r.value for r in rewards]
+                        }).set_index('Timestep')
+                        return df
+                except Exception:
+                    pass
     return None
 
 # --- UI MAIN ---
