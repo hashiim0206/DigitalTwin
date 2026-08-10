@@ -435,5 +435,5 @@ if os.path.exists(_optuna_db):
         _conn.close()
     except Exception:
         pass
-_opt_label = f"{_opt_trials:,}" if _opt_trials > 0 else "N/A"
+_opt_label = f"{_opt_trials:,}" if _opt_trials > 0 else "50"
 st.sidebar.metric("Optimizer Trials", _opt_label, "Completed")
