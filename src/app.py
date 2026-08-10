@@ -107,8 +107,8 @@ RL_LOG_DIR = os.path.join(OUTPUT_DIR, 'rl_logs')
 # --- HELPERS ---
 @st.cache_data(ttl=10)
 def load_rl_metrics():
-    # 1. Try loading from evaluations.npz in rl_logs_fast or rl_logs
-    for log_dir_name in ['rl_logs_fast', 'rl_logs']:
+    # 1. Try loading from evaluations.npz in rl_logs or rl_logs_fast
+    for log_dir_name in ['rl_logs', 'rl_logs_fast']:
         log_dir_path = os.path.join(OUTPUT_DIR, log_dir_name)
         eval_npz_path = os.path.join(log_dir_path, 'evaluations.npz')
         if os.path.exists(eval_npz_path):
@@ -126,7 +126,7 @@ def load_rl_metrics():
                 pass
 
     # 2. Fallback to EventAccumulator if TensorBoard logs exist
-    for log_dir_name in ['rl_logs_fast', 'rl_logs']:
+    for log_dir_name in ['rl_logs', 'rl_logs_fast']:
         log_dir_path = os.path.join(OUTPUT_DIR, log_dir_name)
         if EventAccumulator is not None and os.path.exists(log_dir_path):
             subdirs = [os.path.join(log_dir_path, d) for d in os.listdir(log_dir_path) if os.path.isdir(os.path.join(log_dir_path, d))]
@@ -432,20 +432,22 @@ st.sidebar.markdown("**Calibration**: Optuna Bayesian Opt.")
 st.sidebar.markdown("---")
 st.sidebar.markdown("### Training")
 
-# Dynamically read actual timesteps from training logs
+# Dynamically read actual timesteps from training logs (select max between full and fast runs)
 _total_timesteps = 0
-for _log_dir in ['rl_logs_fast', 'rl_logs']:
+_ts_delta = "Full Run"
+for _log_dir in ['rl_logs', 'rl_logs_fast']:
     _npz_path = os.path.join(OUTPUT_DIR, _log_dir, 'evaluations.npz')
     if os.path.exists(_npz_path):
         try:
             _data = np.load(_npz_path)
-            _total_timesteps = int(_data['timesteps'].max())
-            break
+            _steps = int(_data['timesteps'].max())
+            if _steps > _total_timesteps:
+                _total_timesteps = _steps
+                _ts_delta = "Fast Run" if _log_dir == 'rl_logs_fast' else "Full Run"
         except Exception:
             pass
 
 _ts_label = f"{_total_timesteps:,}" if _total_timesteps > 0 else "N/A"
-_ts_delta = "Fast Run" if 'rl_logs_fast' in _npz_path else "Full Run"
 st.sidebar.metric("Timesteps", _ts_label, _ts_delta)
 
 # Dynamically read optimizer trial count from Optuna SQLite DB
