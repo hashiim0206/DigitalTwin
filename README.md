@@ -166,16 +166,23 @@ If you wish to re-train the AI agent, re-run Bayesian optimization, or generate 
    ```
    *Runs 50 Optuna Bayesian Optimization trials in SUMO to calibrate driver physics parameters (`tau`, `accel`, `decel`, `minGap`, `sigma`). Generates `outputs/best_params.json` and `outputs/sumo_state.json`.*
 
-3. **Module 3: AI Controller Training (Main Model)**
-   ```bash
-   python src/control/train.py
-   ```
-   *Trains the main PPO Reinforcement Learning agent inside the calibrated Digital Twin using the Spatial RMSE fidelity penalty. Generates `outputs/rl_logs/final_ppo_model.zip` and `outputs/rl_logs/evaluations.npz`.*
+3. **Module 3: AI Controller Training**
+   *   **Fast Training (2-Hour Limit / ~300k timesteps)**:
+       ```bash
+       python src/control/train_fast.py
+       ```
+       *Optimized for rapid testing and compute-constrained environments.*
 
-   *(Optional Control Group)*: To re-train the unconstrained baseline model for comparative benchmarking, run:
-   ```bash
-   python src/control/train_baseline.py
-   ```
+   *   **Full Training (20-Hour Benchmark / 2M timesteps)**:
+       ```bash
+       python src/control/train.py
+       ```
+       *Full convergence training regime.*
+
+   *   *(Optional Control Group Baseline)*:
+       ```bash
+       python src/control/train_baseline.py
+       ```
 
 4. **Module 4: Baseline Strategy Benchmarking**
    ```bash
