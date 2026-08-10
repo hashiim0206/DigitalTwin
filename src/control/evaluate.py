@@ -36,13 +36,13 @@ def evaluate_agent(env, model, num_episodes=3):
         
         while not done:
             if model is None:
-                # Fixed time: don't change lights, let SUMO default programs run
-                # Wait, our _apply_phase logic overwrites the default.
-                # If we want fixed time, we need to pass a specific action cycle.
-                # E.g., cycle through 0, 1, 2, 3 every step.
+                # Fixed time: cycle through 0, 1, 2, 3 every step
                 action = int((env.curr_time // env.action_step) % 4)
             else:
-                action, _states = model.predict(obs, deterministic=True)
+                obs_input = obs
+                if hasattr(model, "observation_space") and model.observation_space.shape[0] == 4 and len(obs) == 8:
+                    obs_input = obs[:4]
+                action, _states = model.predict(obs_input, deterministic=True)
                 
             obs, reward, terminated, truncated, _ = env.step(int(action))
             
@@ -116,18 +116,21 @@ def main():
     print("Evaluating Standard Delay-Only Agent...")
     baseline_model_path = os.path.join(base_dir, 'outputs', 'rl_logs_baseline', 'final_ppo_model.zip')
     if os.path.exists(baseline_model_path):
-        baseline_model = PPO.load(baseline_model_path, env=env)
+        baseline_model = PPO.load(baseline_model_path)
         bl_metrics = evaluate_agent(env, baseline_model)
         bl_metrics["Strategy"] = "Delay-Only RL"
         results.append(bl_metrics)
     else:
         print("Standard RL model not found.")
         
-    # 3. Digital-Twin RL Agent
+    # 3. Digital-Twin RL Agent (Prefers best_model.zip trained today)
     print("Evaluating Digital-Twin RL Agent...")
-    dt_model_path = os.path.join(base_dir, 'outputs', 'rl_logs', 'final_ppo_model.zip')
+    dt_model_path = os.path.join(base_dir, 'outputs', 'rl_logs', 'best_model.zip')
+    if not os.path.exists(dt_model_path):
+        dt_model_path = os.path.join(base_dir, 'outputs', 'rl_logs', 'final_ppo_model.zip')
+        
     if os.path.exists(dt_model_path):
-        dt_model = PPO.load(dt_model_path, env=env)
+        dt_model = PPO.load(dt_model_path)
         dt_metrics = evaluate_agent(env, dt_model)
         dt_metrics["Strategy"] = "Digital-Twin RL"
         results.append(dt_metrics)
