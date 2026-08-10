@@ -205,7 +205,26 @@ DigitalTwin/
 │       ├── generate_scenario_sumo_files.py
 │       ├── run_split_study.py
 │       └── scenario_runner.py
-├── .gitignore
-├── README.md
-└── requirements.txt
 ```
+
+---
+
+## 📜 Citation
+
+If you use this Digital Twin framework, PyTorch LSTM predictive model, or codebase in your academic research, please cite:
+
+```bibtex
+@article{digitaltwin_traffic_2026,
+  title={Digital-Twin-in-the-Loop AI Traffic Signal Control: Constrained Reinforcement Learning for Sim-to-Real Transfer},
+  author={Transportation \& Intelligent Infrastructure Research Group},
+  journal={Department of Civil \& Environmental Engineering},
+  year={2026},
+  url={https://digitaltwinai.streamlit.app/}
+}
+```
+
+---
+
+## 📄 License
+
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
