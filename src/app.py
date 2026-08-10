@@ -376,7 +376,6 @@ with tab3:
             st.markdown("**Agent Reasoning Engine Output**")
             st.success("🟢 **Action Executed**: Phase 1 (West-North Green)")
             st.write(f"💡 **Reasoning**: Activated 'West-North Green' because West Approach accounts for **{_xai_w}%** of active demand, with an incoming **{_xai_e}% surge** predicted on East Approach in the next 30 seconds.")
-            st.caption("🔒 *XAI Engine computes relative feature importance per timestep to guarantee explainability for traffic management authorities.*")
     else:
         st.info("System logs not found. AI Controller requires active training telemetry.")
 
