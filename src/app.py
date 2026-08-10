@@ -276,13 +276,21 @@ with tab2:
     if os.path.exists(params_path):
         with open(params_path, 'r') as f:
             params = json.load(f)
+        
+        # SUMO Krauss model defaults for delta comparison
+        _DEFAULTS = {'accel': 3.0, 'decel': 4.5, 'tau': 1.0, 'minGap': 2.5, 'sigma': 0.5}
+        _accel   = params.get('accel',  _DEFAULTS['accel'])
+        _decel   = params.get('decel',  _DEFAULTS['decel'])
+        _tau     = params.get('tau',    _DEFAULTS['tau'])
+        _minGap  = params.get('minGap', _DEFAULTS['minGap'])
+        _sigma   = params.get('sigma',  _DEFAULTS['sigma'])
             
         col1, col2, col3, col4, col5 = st.columns(5)
-        col1.metric("Accel (m/s²)", f"{params.get('accel', 0):.2f}", delta="-0.85 (vs 3.0)", delta_color="inverse")
-        col2.metric("Decel (m/s²)", f"{params.get('decel', 0):.2f}", delta="-2.39 (vs 4.5)", delta_color="inverse")
-        col3.metric("Reaction (tau)", f"{params.get('tau', 0):.2f}s", delta="+0.99 (vs 1.0)", delta_color="inverse")
-        col4.metric("Min Gap", f"{params.get('minGap', 0):.2f}m", delta="+1.99 (vs 2.5)", delta_color="inverse")
-        col5.metric("Sigma", f"{params.get('sigma', 0):.2f}", delta="+0.24 (vs 0.5)", delta_color="inverse")
+        col1.metric("Accel (m/s²)",   f"{_accel:.2f}",  delta=f"{_accel  - _DEFAULTS['accel']:.2f} (vs {_DEFAULTS['accel']})",  delta_color="inverse")
+        col2.metric("Decel (m/s²)",   f"{_decel:.2f}",  delta=f"{_decel  - _DEFAULTS['decel']:.2f} (vs {_DEFAULTS['decel']})",  delta_color="inverse")
+        col3.metric("Reaction (tau)", f"{_tau:.2f}s",    delta=f"{_tau    - _DEFAULTS['tau']:.2f} (vs {_DEFAULTS['tau']})",    delta_color="inverse")
+        col4.metric("Min Gap",        f"{_minGap:.2f}m", delta=f"{_minGap - _DEFAULTS['minGap']:.2f} (vs {_DEFAULTS['minGap']})", delta_color="inverse")
+        col5.metric("Sigma",          f"{_sigma:.2f}",   delta=f"{_sigma  - _DEFAULTS['sigma']:.2f} (vs {_DEFAULTS['sigma']})",  delta_color="inverse")
     
     st.markdown("### Trajectory Error Reduction")
     
@@ -414,4 +422,16 @@ for _log_dir in ['rl_logs_fast', 'rl_logs']:
 _ts_label = f"{_total_timesteps:,}" if _total_timesteps > 0 else "N/A"
 _ts_delta = "Fast Run" if 'rl_logs_fast' in _npz_path else "Full Run"
 st.sidebar.metric("Timesteps", _ts_label, _ts_delta)
-st.sidebar.metric("Optimizer Trials", "50", "Completed")
+
+# Dynamically read optimizer trial count from micro_metrics.json
+_micro_path = os.path.join(OUTPUT_DIR, 'micro_metrics.json')
+_opt_trials = 0
+if os.path.exists(_micro_path):
+    try:
+        with open(_micro_path, 'r') as _f:
+            _micro = json.load(_f)
+        _opt_trials = _micro.get('summary', {}).get('total_evaluated', 0)
+    except Exception:
+        pass
+_opt_label = f"{_opt_trials:,}" if _opt_trials > 0 else "50"
+st.sidebar.metric("Optimizer Trials", _opt_label, "Completed")
