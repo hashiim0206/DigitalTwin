@@ -398,5 +398,20 @@ st.sidebar.markdown("**RL Agent**: PPO (Stable-Baselines3)")
 st.sidebar.markdown("**Calibration**: Optuna Bayesian Opt.")
 st.sidebar.markdown("---")
 st.sidebar.markdown("### Training")
-st.sidebar.metric("Timesteps", "1,500", "Proof-of-Concept")
+
+# Dynamically read actual timesteps from training logs
+_total_timesteps = 0
+for _log_dir in ['rl_logs_fast', 'rl_logs']:
+    _npz_path = os.path.join(OUTPUT_DIR, _log_dir, 'evaluations.npz')
+    if os.path.exists(_npz_path):
+        try:
+            _data = np.load(_npz_path)
+            _total_timesteps = int(_data['timesteps'].max())
+            break
+        except Exception:
+            pass
+
+_ts_label = f"{_total_timesteps:,}" if _total_timesteps > 0 else "N/A"
+_ts_delta = "Fast Run" if 'rl_logs_fast' in _npz_path else "Full Run"
+st.sidebar.metric("Timesteps", _ts_label, _ts_delta)
 st.sidebar.metric("Optimizer Trials", "50", "Completed")
