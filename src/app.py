@@ -423,15 +423,17 @@ _ts_label = f"{_total_timesteps:,}" if _total_timesteps > 0 else "N/A"
 _ts_delta = "Fast Run" if 'rl_logs_fast' in _npz_path else "Full Run"
 st.sidebar.metric("Timesteps", _ts_label, _ts_delta)
 
-# Dynamically read optimizer trial count from micro_metrics.json
-_micro_path = os.path.join(OUTPUT_DIR, 'micro_metrics.json')
+# Dynamically read optimizer trial count from Optuna SQLite DB
 _opt_trials = 0
-if os.path.exists(_micro_path):
+_optuna_db = os.path.join(OUTPUT_DIR, 'optuna_study.db')
+if os.path.exists(_optuna_db):
     try:
-        with open(_micro_path, 'r') as _f:
-            _micro = json.load(_f)
-        _opt_trials = _micro.get('summary', {}).get('total_evaluated', 0)
+        import sqlite3
+        _conn = sqlite3.connect(_optuna_db)
+        _cur = _conn.execute("SELECT COUNT(*) FROM trials WHERE state='COMPLETE'")
+        _opt_trials = _cur.fetchone()[0]
+        _conn.close()
     except Exception:
         pass
-_opt_label = f"{_opt_trials:,}" if _opt_trials > 0 else "50"
+_opt_label = f"{_opt_trials:,}" if _opt_trials > 0 else "N/A"
 st.sidebar.metric("Optimizer Trials", _opt_label, "Completed")
