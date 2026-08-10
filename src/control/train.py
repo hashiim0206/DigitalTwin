@@ -57,10 +57,9 @@ def main():
         tensorboard_log=log_dir
     )
     
-    print("Starting Training...")
-    # Train for enough timesteps to demonstrate learning convergence
+    print("Starting Overnight Training (300,000 timesteps)...")
     try:
-        model.learn(total_timesteps=1500, callback=eval_callback)
+        model.learn(total_timesteps=config.get('total_timesteps', 300000), callback=eval_callback)
     except KeyboardInterrupt:
         print("Training interrupted.")
         
