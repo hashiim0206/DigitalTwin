@@ -3,7 +3,9 @@ extract_tracks.py
 Extracts vehicle trajectories from the drone video for the digital twin.
 
 Pipeline
-  1. YOLOv8 detection on every 2nd frame, kept only on the road surface.
+  1. Detection on every 2nd frame (VehicleDetector): YOLOv8 on the frame and
+     on the frame rotated 90 degrees, plus background subtraction for moving
+     cars, fused and kept only on the road surface.
   2. ByteTrack with settings for aerial video (configs/bytetrack_aerial.yaml).
   3. Kalman-free smoothing: a short moving average on each track.
   4. Fragment stitching: when a track ends and another starts shortly after
@@ -31,6 +33,8 @@ from collections import defaultdict
 import cv2
 import numpy as np
 import sumolib
+import torch
+import torchvision
 import yaml
 
 base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,9 +46,11 @@ sys.path.append(os.path.join(base_dir, 'src', 'control'))
 # are only kept on the road surface (road_mask), which removes false hits.
 VEHICLE_CLASSES = [2, 3, 5, 7, 9]
 STRIDE = 2                 # process every 2nd frame (60 fps video -> 30 fps)
+YOLO_CONF = 0.1            # low threshold; the road mask removes false hits
+MOTION_SCORE = 0.35        # confidence given to background-subtraction boxes
 MIN_SECONDS = 0.5          # drop tracks shorter than this
-STITCH_GAP_S = 1.5         # max time gap to join fragments
-STITCH_DIST_M = 4.0        # max distance between prediction and next start
+STITCH_GAP_S = 2.5         # max time gap to join fragments
+STITCH_DIST_M = 6.0        # max distance between prediction and next start
 STATIC_M = 2.0             # total movement below this = standing (queued)
 # Second pass for tracks that start inside the junction (the detector often
 # loses cars while they cross): wider gap and distance, same direction.
@@ -80,41 +86,135 @@ def road_mask(shape_hw):
     return mask
 
 
+class Detections:
+    """Minimal detection container accepted by ultralytics' BYTETracker."""
+
+    def __init__(self, xyxy, conf):
+        self.xyxy = np.asarray(xyxy, dtype=np.float32).reshape(-1, 4)
+        self.conf = np.asarray(conf, dtype=np.float32)
+        self.cls = np.zeros(len(self.conf), dtype=np.float32)
+        x1, y1, x2, y2 = self.xyxy.T
+        self.xywh = np.c_[(x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1].astype(np.float32)
+
+    def __len__(self):
+        return len(self.conf)
+
+    def __getitem__(self, idx):
+        return Detections(self.xyxy[idx], self.conf[idx])
+
+
+class VehicleDetector:
+    """
+    Three detectors fused per frame, all limited to the road surface:
+      1. YOLOv8 on the frame (finds most horizontal / east-west cars)
+      2. YOLOv8 on the frame rotated 90 degrees (north-south cars become
+         horizontal, which the COCO model detects much better)
+      3. Background subtraction (the drone is stationary, so moving cars
+         show up as foreground blobs, including the white and turning cars
+         the model misses)
+    Overlapping boxes are merged (class-agnostic NMS, then removal of boxes
+    lying mostly inside another box).
+    """
+
+    def __init__(self, model, mask, conf=YOLO_CONF):
+        self.model, self.mask, self.conf = model, mask, conf
+        self.H, self.W = mask.shape
+        self.bg = cv2.createBackgroundSubtractorMOG2(history=240, varThreshold=40, detectShadows=True)
+        self.k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        self.k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+        self.counts = defaultdict(int)
+
+    def _yolo(self, frame, rotate):
+        img = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE) if rotate else frame
+        r = self.model.predict(img, conf=self.conf, classes=VEHICLE_CLASSES, agnostic_nms=True, verbose=False)[0]
+        b = r.boxes.xyxy.cpu().numpy()
+        if rotate:  # rotated (x', y') -> original (x = y', y = H - 1 - x')
+            b = np.c_[b[:, 1], self.H - 1 - b[:, 2], b[:, 3], self.H - 1 - b[:, 0]]
+        return b, r.boxes.conf.cpu().numpy()
+
+    def _motion(self, frame):
+        fg = self.bg.apply(frame)
+        fg = ((fg == 255).astype(np.uint8) * 255) & self.mask  # 127 = shadow
+        fg = cv2.morphologyEx(fg, cv2.MORPH_OPEN, self.k_open)
+        fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, self.k_close)
+        n, _, st, _ = cv2.connectedComponentsWithStats(fg)
+        boxes = [[x, y, x + w, y + h] for x, y, w, h, a in st[1:] if 150 < a < 2500 and max(w, h) < 80]
+        return np.array(boxes, dtype=np.float32).reshape(-1, 4), np.full(len(boxes), MOTION_SCORE, np.float32)
+
+    def __call__(self, frame, warmup=False):
+        motion = self._motion(frame)
+        if warmup:
+            return Detections(np.zeros((0, 4)), np.zeros(0))
+        parts = {'yolo': self._yolo(frame, False), 'yolo_rot90': self._yolo(frame, True), 'motion': motion}
+        b = np.concatenate([p[0] for p in parts.values()])
+        sc = np.concatenate([p[1] for p in parts.values()])
+        src = np.concatenate([[k] * len(p[1]) for k, p in parts.items()]) if len(b) else np.array([])
+        if not len(b):
+            return Detections(b, sc)
+        cx = ((b[:, 0] + b[:, 2]) / 2).astype(int).clip(0, self.W - 1)
+        cy = ((b[:, 1] + b[:, 3]) / 2).astype(int).clip(0, self.H - 1)
+        on = self.mask[cy, cx] > 0
+        b, sc, src = b[on], sc[on], src[on]
+        keep = torchvision.ops.nms(torch.tensor(b), torch.tensor(sc), 0.3).numpy()
+        b, sc, src = b[keep], sc[keep], src[keep]
+        # drop boxes that lie mostly inside a larger kept box
+        area = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
+        drop = np.zeros(len(b), bool)
+        for i in range(len(b)):
+            for j in range(len(b)):
+                if i != j and not drop[j] and area[j] > area[i]:
+                    iw = max(0, min(b[i, 2], b[j, 2]) - max(b[i, 0], b[j, 0]))
+                    ih = max(0, min(b[i, 3], b[j, 3]) - max(b[i, 1], b[j, 1]))
+                    if iw * ih > 0.6 * area[i]:
+                        drop[i] = True
+                        break
+        b, sc, src = b[~drop], sc[~drop], src[~drop]
+        for k in src:
+            self.counts[k] += 1
+        return Detections(b, sc)
+
+
 def detect_and_track(video_path):
     from ultralytics import YOLO
+    from ultralytics.trackers.byte_tracker import BYTETracker
+    from ultralytics.utils import IterableSimpleNamespace, YAML
     model = YOLO(os.path.join(base_dir, 'models', 'yolov8n.pt'))
-    tracker = os.path.join(base_dir, 'configs', 'bytetrack_aerial.yaml')
+    cfg = IterableSimpleNamespace(**YAML.load(os.path.join(base_dir, 'configs', 'bytetrack_aerial.yaml')))
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS)
     mask = road_mask((int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))))
+    detector = VehicleDetector(model, mask)
+    tracker = BYTETracker(cfg)
+
+    # warm up the background model on the first second of video
+    for _ in range(int(fps)):
+        ok, frame = cap.read()
+        if ok:
+            detector(frame, warmup=True)
+    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+
     tracks = defaultdict(lambda: {'t': [], 'px': [], 'conf': [], 'box': []})
-    frame_idx, dets_per_frame = 0, []
+    frame_idx, dets_per_frame, tracked_per_frame = 0, [], []
     while True:
         ok, frame = cap.read()
         if not ok:
             break
         if frame_idx % STRIDE == 0:
-            # agnostic_nms: one box per car even if it is detected as both
-            # "car" and "traffic light"
-            r = model.track(frame, persist=True, conf=0.2, iou=0.5, classes=VEHICLE_CLASSES,
-                            agnostic_nms=True, tracker=tracker, verbose=False)[0]
-            n = 0
-            if r.boxes is not None and r.boxes.id is not None:
-                for (cx, cy, bw, bh), tid, c in zip(r.boxes.xywh.cpu().numpy(), r.boxes.id.cpu().numpy().astype(int),
-                                                    r.boxes.conf.cpu().numpy()):
-                    if not mask[min(int(cy), mask.shape[0] - 1), min(int(cx), mask.shape[1] - 1)]:
-                        continue
-                    tracks[tid]['t'].append(frame_idx / fps)
-                    tracks[tid]['px'].append((float(cx), float(cy)))
-                    tracks[tid]['conf'].append(float(c))
-                    tracks[tid]['box'].append([round(float(cx - bw / 2), 1), round(float(cy - bh / 2), 1),
-                                               round(float(cx + bw / 2), 1), round(float(cy + bh / 2), 1)])
-                    n += 1
-            dets_per_frame.append(n)
+            dets = detector(frame)
+            out = tracker.update(dets, frame)
+            dets_per_frame.append(len(dets))
+            tracked_per_frame.append(len(out))
+            for x1, y1, x2, y2, tid, c, *_ in out:
+                tid = int(tid)
+                tracks[tid]['t'].append(frame_idx / fps)
+                tracks[tid]['px'].append((float((x1 + x2) / 2), float((y1 + y2) / 2)))
+                tracks[tid]['conf'].append(float(c))
+                tracks[tid]['box'].append([round(float(v), 1) for v in (x1, y1, x2, y2)])
             if frame_idx % 600 == 0:
-                print(f"  frame {frame_idx}: {n} tracked", flush=True)
+                print(f"  frame {frame_idx}: {len(dets)} detections, {len(out)} tracked", flush=True)
         frame_idx += 1
-    return dict(tracks), fps, dets_per_frame
+    print("  detections by source:", dict(detector.counts))
+    return dict(tracks), fps, tracked_per_frame, dets_per_frame, dict(detector.counts)
 
 
 def smooth(xy, k=5):
@@ -158,14 +258,16 @@ def stitch(tracks, max_gap=STITCH_GAP_S, max_dist=STITCH_DIST_M, only_starts_in=
                 gap = b['t'][0] - ta
                 if not (0 < gap <= max_gap):
                     continue
-                if only_starts_in is not None:
-                    if not only_starts_in(b['m'][0]):
-                        continue
+                if only_starts_in is not None and not only_starts_in(b['m'][0]):
+                    continue
+                if not standing:
                     kb = min(len(b['m']) - 1, 10)
-                    vb = np.array(b['m'][kb]) - np.array(b['m'][0])
+                    vb = (np.array(b['m'][kb]) - np.array(b['m'][0])) / max(b['t'][kb] - b['t'][0], 1e-6)
                     if np.linalg.norm(va) > 1 and np.linalg.norm(vb) > 1 and \
-                            np.dot(va, vb) / (np.linalg.norm(va) * np.linalg.norm(vb)) < 0.3:
+                            np.dot(va, vb) / (np.linalg.norm(va) * np.linalg.norm(vb)) < 0.5:
                         continue  # moving in a different direction
+                    if (np.linalg.norm(va) > 3) != (np.linalg.norm(vb) > 3) and gap > 1.0:
+                        continue  # one moving, one standing: likely different cars
                 d = np.linalg.norm(pa + va * gap - np.array(b['m'][0]))
                 if d < best_d:
                     best, best_d = b_id, d
@@ -262,7 +364,7 @@ def main():
     vt, to_m = load_transform()
     video = os.path.join(base_dir, vt['video']['path'])
     print("Detecting and tracking...")
-    raw, fps, dets = detect_and_track(video)
+    raw, fps, dets, n_dets, det_sources = detect_and_track(video)
     print(f"Raw tracks: {len(raw)}")
 
     tracks = {}
@@ -312,6 +414,8 @@ def main():
     lengths = [v['times'][-1] - v['times'][0] for v in out]
     metrics = {
         'frames_processed': len(dets), 'mean_tracked_per_frame': round(float(np.mean(dets)), 1),
+        'mean_detections_per_frame': round(float(np.mean(n_dets)), 1),
+        'detections_by_source': det_sources,
         'raw_tracks': len(raw), 'duplicates_merged': dups, 'fragments_joined': joins, 'junction_fragments_joined': joins_j,
         'queued_redetections_joined': joins_s,
         'dropped_short': dropped_short, 'dropped_no_od': no_od,

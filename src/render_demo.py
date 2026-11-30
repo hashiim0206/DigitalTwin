@@ -9,6 +9,8 @@ Every vehicle has the same ID and color on both sides, so each detected car
 can be matched to its simulated twin.
   bottom live stats and the accuracy from results/twin_accuracy.json
          (written by src/evaluate_twin.py)
+By default observed cars are synchronized to their tracks (as an operational
+digital twin is); use --free-run to show the pure simulation.
 
 Usage:
   python src/render_demo.py                   # full video -> outputs/demo.mp4
@@ -93,6 +95,8 @@ def main():
     ap.add_argument('--model', default=None, help='PPO model zip to control signals (default: observed timing)')
     ap.add_argument('--out', default=os.path.join(base_dir, 'outputs', 'demo.mp4'))
     ap.add_argument('--seed', type=int, default=101)
+    ap.add_argument('--free-run', action='store_true',
+                    help='do not synchronize twin cars to their tracks (pure simulation after entry)')
     args = ap.parse_args()
 
     with open(os.path.join(base_dir, 'outputs', 'tracks_boxes.json')) as f:
@@ -118,9 +122,11 @@ def main():
                     step_length=1.0 / OUT_FPS)
     env.max_steps = duration + 1
     env.reset(seed=args.seed)
+    env.sync_mode = model is None and not args.free_run
     roads = build_road_layer(env, W, H)
     lines = stop_lines(env)
-    plan = "PPO agent signals" if model is not None else "signal timing observed in video"
+    plan = "PPO signals" if model is not None else "observed signal"
+    plan += ", synced to tracks" if env.sync_mode else ", free run"
 
     canvas_w, canvas_h = 2 * W, H + HEADER + FOOTER
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
@@ -211,7 +217,7 @@ def main():
         cv2.line(canvas, (W, HEADER), (W, HEADER + H), (90, 90, 90), 2)
         label(canvas, "REAL  |  YOLOv8 + ByteTrack tracks", (14, 29), 0.65, TEXT, 2)
         label(canvas, f"DIGITAL TWIN  |  SUMO, {plan}", (W + 14, 29), 0.65, TEXT, 2)
-        label(canvas, "same ID + color = same vehicle", (2 * W - 270, 29), 0.45, MUTED)
+        label(canvas, "same ID + color = same vehicle", (2 * W - 250, 29), 0.42, MUTED)
 
         y = HEADER + H + 29
         label(canvas, f"t = {t:5.1f} s", (14, y))
@@ -222,8 +228,8 @@ def main():
         label(canvas, f"twin cars: {len(in_twin):3d}", (W + 14, y))
         label(canvas, f"queues N {int(q[0])} S {int(q[1])} E {int(q[2])} W {int(q[3])}", (W + 160, y))
         if acc:
-            label(canvas, f"whole clip: {acc['position']['within_10m_of_all_real_time_pct']}% of tracked time "
-                          f"within 10 m", (W + 440, y), 0.5, MUTED)
+            f3 = acc['forecast']['3s']['twin']
+            label(canvas, f"3 s forecast: {f3['within_10m_pct']}% within 10 m", (W + 470, y), 0.5, MUTED)
 
         ff.stdin.write(canvas.tobytes())
         out_idx += 1

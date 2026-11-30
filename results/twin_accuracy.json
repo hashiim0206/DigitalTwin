@@ -1,47 +1,54 @@
 {
-  "position": {
-    "within_5m_of_all_real_time_pct": 18.7,
-    "within_10m_of_all_real_time_pct": 31.0,
-    "within_5m_when_matched_pct": 27.7,
-    "within_10m_when_matched_pct": 46.1,
-    "median_error_m": 10.9
+  "forecast": {
+    "3s": {
+      "twin": {
+        "within_5m_pct": 19.9,
+        "within_10m_pct": 32.2,
+        "median_error_m": 14.1,
+        "samples": 423
+      },
+      "constant_velocity_baseline": {
+        "within_5m_pct": 75.2,
+        "within_10m_pct": 83.7,
+        "median_error_m": 0.4,
+        "samples": 423
+      }
+    },
+    "5s": {
+      "twin": {
+        "within_5m_pct": 23.1,
+        "within_10m_pct": 30.6,
+        "median_error_m": 18.3,
+        "samples": 363
+      },
+      "constant_velocity_baseline": {
+        "within_5m_pct": 80.2,
+        "within_10m_pct": 87.6,
+        "median_error_m": 0.7,
+        "samples": 363
+      }
+    }
   },
-  "speed": {
-    "real_median_mps": 0.1,
-    "twin_median_mps": 0.2,
-    "within_3mps_pct": 67.5,
-    "moving_real_median_mps": 15.6,
-    "moving_twin_median_mps": 4.0,
-    "moving_within_3mps_pct": 22.6,
-    "mean_abs_error_mps": 4.2
+  "synced": {
+    "within_5m_pct": 88.8,
+    "within_10m_pct": 91.3,
+    "median_error_m": 0.0,
+    "samples": 3817
+  },
+  "free_run_56s": {
+    "within_5m_pct": 15.4,
+    "within_10m_pct": 25.5,
+    "median_error_m": 16.6,
+    "samples": 6126
   },
   "coverage": {
-    "tracked_vehicles": 234,
-    "simulated_vehicles": 234,
-    "tracked_vehicles_simulated_pct": 100.0,
-    "real_time_with_twin_car_pct": 67.3,
-    "samples": 3204,
-    "seeds": [
-      101,
-      202,
-      303
-    ]
+    "tracked_vehicles": 452,
+    "simulated_vehicles": 452,
+    "tracked_vehicles_simulated_pct": 100.0
   },
-  "counts_vs_manual": {
-    "video_vehicles": 234,
-    "manual_vehicles": 278,
-    "vehicle_count_match_pct": 84.2,
-    "straight_video_vs_manual": [
-      147,
-      150
-    ],
-    "left_video_vs_manual": [
-      29,
-      58
-    ],
-    "right_video_vs_manual": [
-      58,
-      67
-    ]
-  }
+  "seeds": [
+    101,
+    202,
+    303
+  ]
 }

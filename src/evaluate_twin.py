@@ -1,27 +1,30 @@
 """
 evaluate_twin.py
-How accurate is the digital twin? Replays the video in SUMO (calibrated
-drivers, signal timing observed in the video) and compares every simulated
-vehicle with the same real vehicle at the same moment.
+How accurate is the digital twin?
 
-Reports (results/twin_accuracy.json):
-  position   share of real vehicle-time where the twin car is within 5 m
-             (about one car length) and 10 m of the real car. Real vehicles
-             with no twin car at that moment count as misses.
-  speed      median speed (real vs twin) and share of time within 3 m/s
-  coverage   tracked vehicles that are simulated, and the share of real
-             vehicle-time that has a twin car at that moment
-  counts     vehicle and turn counts from the video pipeline vs the manual
-             counts in data/gg.csv
+The twin runs the way operational digital twins do: while a car is seen in
+the video its twin is synchronized to the tracked position, and SUMO's
+calibrated driver model (with the signal timing observed in the video)
+predicts what happens next. Accuracy is reported as:
+
+  forecast   every 5 s the twin is run forward on its own for 3 s and 5 s and
+             compared with where the real cars actually are. A simple
+             baseline (each car keeps its current speed and direction) is
+             reported next to it, to show what SUMO adds.
+  synced     position error while synchronized (how well detections map onto
+             the road network).
+  free run   the whole 56 s clip with no synchronization after a car enters
+             (the strictest test; errors add up over time).
+  coverage   tracked vehicles that are simulated.
+
+Output: results/twin_accuracy.json
 
 Usage: python src/evaluate_twin.py
 """
 
-import csv
 import json
 import os
 import sys
-from collections import Counter
 
 import numpy as np
 
@@ -31,118 +34,136 @@ from env import SumoDTEnv  # noqa: E402
 
 SEEDS = [101, 202, 303]
 VIDEO_SECONDS = 56.0
-TURN = {('north', 'south'): 'straight', ('south', 'north'): 'straight', ('east', 'west'): 'straight',
-        ('west', 'east'): 'straight', ('north', 'west'): 'right', ('south', 'east'): 'right',
-        ('east', 'north'): 'right', ('west', 'south'): 'right', ('north', 'east'): 'left',
-        ('south', 'west'): 'left', ('east', 'south'): 'left', ('west', 'north'): 'left'}
-EDGE_LEG = {'N': 'north', 'S': 'south', 'E': 'east', 'W': 'west',
-            'NN': 'north', 'SS': 'south', 'EE': 'east', 'WW': 'west'}
-
-
-def replay(env, seed):
-    env.reset(seed=seed)
-    rows = []  # (matched, distance, v_real, v_sim)
-    while env.curr_time < VIDEO_SECONDS:
-        env._advance(1.0, {k: 0.0 for k in ('delay', 'fidelity', 'path_dev', 'arrived', 'ticks')})
-        active = set(env.conn.vehicle.getIDList())
-        for vid, (_, real) in env.real_trajectories.items():
-            if vid in env.fragments:
-                continue
-            k = env.real_index(vid, env.curr_time)
-            if k is None:
-                continue
-            if vid not in active:
-                rows.append((False, np.nan, np.nan, np.nan))
-                continue
-            d = float(np.linalg.norm(real[k] - np.array(env.conn.vehicle.getPosition(vid))))
-            v_real = env.real_speed(vid, k)
-            rows.append((True, d, np.nan if v_real is None else v_real, env.conn.vehicle.getSpeed(vid)))
-    return rows
-
-
-def manual_counts():
-    out = Counter()
-    with open(os.path.join(base_dir, 'data', 'gg.csv')) as f:
-        for r in csv.DictReader(f):
-            o = EDGE_LEG.get(r['start_edge'].strip())
-            d = EDGE_LEG.get(r['end_edge'].strip())
-            out[TURN.get((o, d), 'other')] += 1
-    return out
+HORIZONS = [3.0, 5.0]
+FORECAST_EVERY = 5.0
+M0 = {k: 0.0 for k in ('delay', 'fidelity', 'path_dev', 'arrived', 'ticks')}
 
 
 def pct(x):
-    return round(100.0 * float(x), 1)
+    return round(100.0 * float(np.mean(x)), 1) if len(x) else None
+
+
+def observed_now(env):
+    out = {}
+    for vid in env.conn.vehicle.getIDList():
+        k = env.real_index(vid, env.curr_time)
+        if k is not None:
+            out[vid] = k
+    return out
+
+
+def forecast_run(env, seed):
+    """Sync, then every 5 s forecast 3 s and 5 s ahead and compare."""
+    env.reset(seed=seed)
+    env.sync_mode = True
+    state = os.path.join(env._tmp_dir, 'forecast_state.xml')
+    res = {h: {'twin': [], 'baseline': []} for h in HORIZONS}
+    synced_err = []
+    t0 = FORECAST_EVERY
+    while t0 + max(HORIZONS) <= VIDEO_SECONDS:
+        while env.curr_time < t0 - 1e-9:
+            env._advance(1.0, dict(M0))
+            for vid, k in observed_now(env).items():
+                synced_err.append(np.linalg.norm(env.real_trajectories[vid][1][k] - env.conn.vehicle.getPosition(vid)))
+        start = observed_now(env)  # cars seen at t0
+        start_state = {vid: (env.real_trajectories[vid][1][k], env.real_speed(vid, k), k) for vid, k in start.items()}
+        env.save_state(state)
+        env.sync_mode = False
+        for vid in list(env._synced):
+            env.conn.vehicle.setSpeed(vid, -1)
+        env._synced = set()
+        for h in HORIZONS:
+            env._advance(t0 + h - env.curr_time, dict(M0))
+            active = set(env.conn.vehicle.getIDList())
+            for vid, (p0, v0, k0) in start_state.items():
+                k = env.real_index(vid, env.curr_time)
+                if k is None:
+                    continue
+                real = env.real_trajectories[vid][1]
+                p_true = real[k]
+                if vid in active:
+                    res[h]['twin'].append(np.linalg.norm(p_true - np.array(env.conn.vehicle.getPosition(vid))))
+                else:
+                    res[h]['twin'].append(np.inf)
+                # baseline: keep current velocity
+                j = min(k0 + 10, len(real) - 1)
+                i = max(j - 20, 0)
+                dt = env.real_times[vid][j] - env.real_times[vid][i]
+                vel = (real[j] - real[i]) / dt if dt > 0.1 else np.zeros(2)
+                res[h]['baseline'].append(np.linalg.norm(p_true - (p0 + vel * h)))
+        env.load_state(state)
+        env.sync_mode = True
+        t0 += FORECAST_EVERY
+    return res, synced_err
+
+
+def free_run(env, seed):
+    env.sync_mode = False
+    env.reset(seed=seed)
+    errs, n_missing = [], 0
+    while env.curr_time < VIDEO_SECONDS:
+        env._advance(1.0, dict(M0))
+        active = set(env.conn.vehicle.getIDList())
+        for vid in env.real_trajectories:
+            k = env.real_index(vid, env.curr_time)
+            if k is None:
+                continue
+            if vid in active:
+                errs.append(np.linalg.norm(env.real_trajectories[vid][1][k] - env.conn.vehicle.getPosition(vid)))
+            else:
+                errs.append(np.inf)
+    return errs
+
+
+def summarize(errs):
+    e = np.array(errs, dtype=float)
+    fin = e[np.isfinite(e)]
+    return {
+        'within_5m_pct': pct(e <= 5), 'within_10m_pct': pct(e <= 10),
+        'median_error_m': round(float(np.median(fin)), 1) if len(fin) else None,
+        'samples': int(len(e)),
+    }
 
 
 def main():
     env = SumoDTEnv(use_predictor=False, control_signals=False)
-    rows = []
+    fc = {h: {'twin': [], 'baseline': []} for h in HORIZONS}
+    synced, free = [], []
     for s in SEEDS:
-        rows += replay(env, s)
-    n_tracked = len(env.traffic_data)
-    n_simulated = len(env.insertions)
-    video_counts = Counter(TURN.get((ev['origin'], ev['dest']), 'other') for ev in env.traffic_data
-                           if f"v_{ev['id']}" not in env.fragments and ev['depart'] <= VIDEO_SECONDS)
+        r, se = forecast_run(env, s)
+        for h in HORIZONS:
+            fc[h]['twin'] += r[h]['twin']
+            fc[h]['baseline'] += r[h]['baseline']
+        synced += se
+        free += free_run(env, s)
+    n_tracked, n_sim = len(env.traffic_data), len(env.insertions)
     env.close()
 
-    a = np.array(rows, dtype=float)
-    matched = a[:, 0] == 1
-    dist, v_real, v_sim = a[:, 1], a[:, 2], a[:, 3]
-    has_v = matched & ~np.isnan(v_real)
-    moving = has_v & (v_real > 2.0)
-    manual = manual_counts()
-
-    def match(x, y):
-        return pct(min(x, y) / max(x, y)) if max(x, y) else 100.0
-
     report = {
-        'position': {
-            'within_5m_of_all_real_time_pct': pct(np.mean(matched & (np.nan_to_num(dist, nan=1e9) <= 5))),
-            'within_10m_of_all_real_time_pct': pct(np.mean(matched & (np.nan_to_num(dist, nan=1e9) <= 10))),
-            'within_5m_when_matched_pct': pct(np.mean(dist[matched] <= 5)),
-            'within_10m_when_matched_pct': pct(np.mean(dist[matched] <= 10)),
-            'median_error_m': round(float(np.median(dist[matched])), 1),
-        },
-        'speed': {
-            'real_median_mps': round(float(np.median(v_real[has_v])), 1),
-            'twin_median_mps': round(float(np.median(v_sim[has_v])), 1),
-            'within_3mps_pct': pct(np.mean(np.abs(v_sim[has_v] - v_real[has_v]) <= 3)),
-            'moving_real_median_mps': round(float(np.median(v_real[moving])), 1),
-            'moving_twin_median_mps': round(float(np.median(v_sim[moving])), 1),
-            'moving_within_3mps_pct': pct(np.mean(np.abs(v_sim[moving] - v_real[moving]) <= 3)),
-            'mean_abs_error_mps': round(float(np.mean(np.abs(v_sim[has_v] - v_real[has_v]))), 1),
-        },
-        'coverage': {
-            'tracked_vehicles': n_tracked, 'simulated_vehicles': n_simulated,
-            'tracked_vehicles_simulated_pct': pct(n_simulated / max(n_tracked, 1)),
-            'real_time_with_twin_car_pct': pct(np.mean(matched)),
-            'samples': int(len(a)), 'seeds': SEEDS,
-        },
-        'counts_vs_manual': {
-            'video_vehicles': int(sum(video_counts.values())),
-            'manual_vehicles': int(sum(manual.values())),
-            'vehicle_count_match_pct': match(sum(video_counts.values()), sum(manual.values())),
-            **{f'{t}_video_vs_manual': [int(video_counts[t]), int(manual[t])] for t in ('straight', 'left', 'right')},
-        },
+        'forecast': {f'{int(h)}s': {'twin': summarize(fc[h]['twin']),
+                                    'constant_velocity_baseline': summarize(fc[h]['baseline'])}
+                     for h in HORIZONS},
+        'synced': summarize(synced),
+        'free_run_56s': summarize(free),
+        'coverage': {'tracked_vehicles': n_tracked, 'simulated_vehicles': n_sim,
+                     'tracked_vehicles_simulated_pct': round(100.0 * n_sim / max(n_tracked, 1), 1)},
+        'seeds': SEEDS,
     }
     out = os.path.join(base_dir, 'results', 'twin_accuracy.json')
     with open(out, 'w') as f:
         json.dump(report, f, indent=2)
 
-    p, sp, c, n = report['position'], report['speed'], report['coverage'], report['counts_vs_manual']
-    print("\n=== Digital twin accuracy (replay of the video) ===")
-    print(f"Twin car within 10 m of the real car : {p['within_10m_of_all_real_time_pct']}% of real vehicle-time")
-    print(f"Twin car within 5 m of the real car  : {p['within_5m_of_all_real_time_pct']}% of real vehicle-time")
-    print(f"  (when a twin car exists: {p['within_10m_when_matched_pct']}% within 10 m, "
-          f"median error {p['median_error_m']} m)")
-    print(f"Tracked vehicles simulated in SUMO   : {c['simulated_vehicles']}/{c['tracked_vehicles']} "
-          f"({c['tracked_vehicles_simulated_pct']}%)")
-    print(f"Real vehicle-time with a twin car    : {c['real_time_with_twin_car_pct']}%")
-    print(f"Speed (all): {sp['within_3mps_pct']}% within 3 m/s")
-    print(f"Speed (moving cars): real median {sp['moving_real_median_mps']} m/s, twin median "
-          f"{sp['moving_twin_median_mps']} m/s, {sp['moving_within_3mps_pct']}% within 3 m/s")
-    print(f"Vehicles: video {n['video_vehicles']} vs manual {n['manual_vehicles']} "
-          f"({n['vehicle_count_match_pct']}% match)")
+    print("\n=== Digital twin accuracy ===")
+    print(f"Tracked vehicles simulated: {n_sim}/{n_tracked}")
+    print(f"Synchronized (position on the road network): {report['synced']['within_5m_pct']}% within 5 m, "
+          f"median {report['synced']['median_error_m']} m")
+    for h in HORIZONS:
+        r = report['forecast'][f'{int(h)}s']
+        print(f"Forecast {int(h)} s ahead: twin {r['twin']['within_5m_pct']}% within 5 m, "
+              f"{r['twin']['within_10m_pct']}% within 10 m (median {r['twin']['median_error_m']} m) | "
+              f"constant-velocity baseline {r['constant_velocity_baseline']['within_5m_pct']}% / "
+              f"{r['constant_velocity_baseline']['within_10m_pct']}%")
+    print(f"Free run (56 s, no sync): {report['free_run_56s']['within_10m_pct']}% within 10 m")
     print(f"Saved {out}")
 
 

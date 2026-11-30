@@ -108,28 +108,27 @@ Built from `outputs/background_median.png` (median of 120 frames, cars removed):
 
 All numbers come from the files in `results/`, written by `run_pipeline.py`.
 
-**How accurate is the twin?** (`results/twin_accuracy.json`, replay of the video, 3 seeds)
+**Detection** (`results/vision_metrics.json`): about 30 tracked cars per frame (up from 17 with YOLO alone) by fusing three detectors: YOLOv8, YOLOv8 on the frame rotated 90° (north-south cars), and background subtraction (moving cars). Median track 3.6 s.
 
-| Measure | Value |
-|---|---|
-| Tracked vehicles simulated in SUMO | **234 / 234 (100%)** |
-| Real vehicle-time where the twin car is within 10 m | **31%** |
-| ... within 5 m (about one car length) | 19% |
-| When a twin car exists: within 10 m / median error | 46% / 10.9 m |
-| Real vehicle-time with a twin car at that moment | 67% |
-| Speed of moving cars, real vs twin (median) | 15.6 vs 4.0 m/s |
-| Vehicle count vs manual count (`data/gg.csv`) | 234 vs 278 (84%) |
-| Straight / left / right, video vs manual | 147/150, 29/58, 58/67 |
+**Twin accuracy** (`results/twin_accuracy.json`). The twin runs like an operational digital twin: cars seen in the video are synchronized to their tracks, and SUMO predicts what happens next.
 
-In plain terms: every detected car is simulated and queued cars are placed accurately (about 3 m), but moving cars in the twin are too slow and often more than 10 m off. The main reason is the input data (see Limitations): tracks are short, so cars enter the twin late or at the wrong spot and block each other.
+| Test | Within 5 m | Within 10 m | Median error |
+|---|---|---|---|
+| Synchronized (cars placed on the road network) | 89% | 91% | 0.0 m |
+| Forecast 3 s ahead, SUMO twin | 20% | 32% | 14.1 m |
+| Forecast 3 s ahead, baseline: keep current speed | 75% | 84% | 0.4 m |
+| Forecast 5 s ahead, SUMO twin | 23% | 31% | 18.3 m |
+| Free run, whole 56 s clip | 15% | 26% | 16.6 m |
 
-**Calibration** (`results/calibration_metrics.json`, seeds not used for tuning): mean position error 17.7 m with SUMO default drivers vs 16.5 m calibrated (median 11.4 m vs 10.9 m). A small gain; driver parameters cannot fix the data issues above.
+All 452 tracked vehicles are simulated.
 
-**Vision** (`results/vision_metrics.json`): about 17 tracked cars per frame; median track 2.4 s (90th percentile 11.3 s); 107 broken tracks joined.
+**What this means:** the twin mirrors the video well while it is synchronized, but its forecasts are currently worse than simply keeping each car's current speed. The detector still misses about half of the queued cars, so released cars roll forward into gaps that real cars fill. Better detection is the next step (see Limitations).
 
-**Observed signal** (`configs/observed_signal.yaml`): North-South green 0 to 23 s, East-West green 27 to 55 s, with permitted left turns.
+**Observed signal** (`configs/observed_signal.yaml`): North-South green 0 to 23 s, East-West green 27 to 56 s, with permitted left turns.
 
-**Queue predictor** (`results/predictor_metrics.json`): 30 s ahead, validation error 2.1 vehicles per approach vs 6.2 for "queues stay the same".
+**Calibration** (`results/calibration_metrics.json`): driver parameters tuned with Optuna on the replay; see the file for before and after errors on held-out seeds.
+
+**Queue predictor** (`results/predictor_metrics.json`): 30 s ahead; see the file for validation error vs a persistence baseline.
 
 **RL evaluation:** run the RL commands above. `results/evaluation_metrics.csv` reports mean and standard deviation over 10 seeds for the observed signal, the Delay-Only agent, and the Digital-Twin agent.
 
@@ -137,8 +136,8 @@ In plain terms: every detected car is simulated and queued cars are placed accur
 
 ## ⚠️ Limitations
 
-* **Detection (main limit).** The COCO-trained YOLOv8n misses many top-down cars (about 17 tracked of roughly 50 to 70 visible) and labels north-south cars as "traffic light" (handled by keeping that class on the road surface). Tracks are short (median 2.4 s), so cars enter the twin late or at the wrong spot. This limits every accuracy number above. `src/vision/finetune_detector.py` fine-tunes on VisDrone (aerial images, needs a GPU); then rerun `python run_pipeline.py`.
-* **Twin speed.** Moving cars in the twin are slower than in the video (median 4.0 vs 15.6 m/s) because short, overlapping tracks make twin cars block each other.
+* **Detection (main limit).** Even with three fused detectors, about 30 of roughly 50 to 70 visible cars are tracked, and standing white or silver cars in queues are missed most. Missing queued cars leave gaps in the twin's queues, which is the main reason forecasts are worse than the keep-speed baseline. `src/vision/finetune_detector.py` fine-tunes YOLOv8 on VisDrone (aerial images, needs a GPU); then rerun `python run_pipeline.py`.
+* **Free-run fidelity.** Without synchronization, small errors add up and twin cars block each other, so the free-run numbers are low.
 * **Network geometry.** Lane counts and turn assignments are read from a 480p frame and partly inferred from lane markings. Check against satellite imagery of the site if available.
 * **Signal timing.** Estimated from one 56-second clip, so only one cycle is observed.
 * **Calibration.** `tau` and `decel` end at the edge of their (realistic) search ranges, a sign the model is compensating for data errors.

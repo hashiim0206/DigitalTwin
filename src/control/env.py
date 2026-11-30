@@ -188,6 +188,9 @@ class SumoDTEnv(gym.Env):
 
         self.current_action = 0
         self.curr_time = 0.0
+        self.sync_mode = False   # True: observed cars follow their video track
+        self.lost_timeout = 2.0  # s; in sync mode, remove cars not seen for this long
+        self._synced = set()
         self._reset_counters()
 
     # ------------------------------------------------------------------ setup
@@ -318,8 +321,21 @@ class SumoDTEnv(gym.Env):
         path, _ = self.net.getShortestPath(self.net.getEdge(from_edge), self.net.getEdge(to_edge))
         return [e.getID() for e in path] if path else None
 
-    def _lane_reaches(self, lane, next_edge):
-        return any(c.getTo().getID() == next_edge for c in lane.getOutgoing())
+    def _lane_reaches(self, lane, route_rest):
+        """True if the lane leads along the whole route without a lane change
+        (route_rest = the edges after the lane's own edge, up to the junction exit)."""
+        if isinstance(route_rest, str):
+            route_rest = [route_rest]
+        if not route_rest:
+            return True
+        for c in lane.getOutgoing():
+            if c.getTo().getID() == route_rest[0]:
+                # once past the signal (exit roads), any lane is fine
+                if self._edge_leg.get(route_rest[0], ('', ''))[0] == 'out':
+                    return True
+                if self._lane_reaches(c.getToLane(), route_rest[1:]):
+                    return True
+        return False
 
     def _plan_insertions(self):
         """
@@ -368,7 +384,7 @@ class SumoDTEnv(gym.Env):
                     order = [dest] + [d for d in APPROACH_ORDER if d not in (dest, origin)]
                     for k, d in enumerate(order):
                         route = self._route(road, LEGS[d]['out'][0])
-                        if route and (len(route) == 1 or self._lane_reaches(lane, route[1])):
+                        if route and (len(route) == 1 or self._lane_reaches(lane, route[1:])):
                             entry = (route, str(lane.getIndex()), min(pos, lane.getLength() - 1.0), speed)
                             stats['dest_from_lane' if k else 'on_road'] += 1
                             break
@@ -407,7 +423,7 @@ class SumoDTEnv(gym.Env):
             f.write(f'    <vType id="car" accel="{p.get("accel", 3.0)}" decel="{p.get("decel", 4.5)}" '
                     f'sigma="{p.get("sigma", 0.5)}" minGap="{p.get("minGap", 2.5)}" '
                     f'tau="{p.get("tau", 1.0)}" speedFactor="{p.get("speedFactor", 1.0)}" '
-                    f'length="4.8" maxSpeed="70"/>\n')
+                    f'length="4.8" maxSpeed="70" lcStrategic="5" lcAssertive="3" lcCooperative="1"/>\n')
             step = self.step_length
             for depart, vid, route, lane, pos, speed in self.insertions:
                 # SUMO inserts on whole simulation steps: enter at the next
@@ -541,9 +557,67 @@ class SumoDTEnv(gym.Env):
                 if dv > 0.1 and gap / dv < 1.5:
                     m['ttc_conflicts'] += 1
 
+    # ------------------------------------------------------------ sync mode
+    def sync(self, t=None):
+        """
+        Synchronize the twin with the video: every simulated car that is
+        observed right now is placed at its tracked position and speed.
+        Cars that are no longer observed are released to SUMO's driver model,
+        and removed once their real car has been gone for `lost_timeout`
+        seconds (it left the camera view or the tracker lost it), so ghost
+        cars do not block the others.
+        t: the time to sync to (the end of the next simulation step, because
+        SUMO applies moveToXY during the next step).
+        """
+        t = self.curr_time if t is None else t
+        active = set(self.conn.vehicle.getIDList())
+        for vid in active:
+            times = self.real_times.get(vid)
+            if times is not None and t > times[-1] + self.lost_timeout:
+                try:
+                    self.conn.vehicle.remove(vid)
+                except traci.TraCIException:
+                    pass
+        active = set(self.conn.vehicle.getIDList())
+        now = set()
+        for vid in active:
+            k = self.real_index(vid, t)
+            if k is None:
+                continue
+            xy = self.real_trajectories[vid][1]
+            v = self.real_speed(vid, k)
+            angle = -1073741824.0  # INVALID_DOUBLE_VALUE: keep SUMO's angle
+            j = min(k + 5, len(xy) - 1)
+            d = xy[j] - xy[max(j - 10, 0)]
+            if np.linalg.norm(d) > 0.5:
+                angle = float(np.degrees(np.arctan2(d[0], d[1])) % 360)
+            try:
+                # keepRoute=2: place the car exactly, on any lane (the route is
+                # adapted if the tracked car is not where its route expects)
+                self.conn.vehicle.moveToXY(vid, "", -1, float(xy[k][0]), float(xy[k][1]), angle=angle, keepRoute=2)
+                if v is not None:
+                    v = min(v, 30.0)
+                    self.conn.vehicle.setPreviousSpeed(vid, v)  # current speed, applied now
+                    self.conn.vehicle.setSpeed(vid, v)          # hold it while observed
+                now.add(vid)
+            except traci.TraCIException:
+                pass
+        for vid in (self._synced - now) & active:
+            self.conn.vehicle.setSpeed(vid, -1)  # back to the driver model
+        self._synced = now
+
+    def save_state(self, path):
+        self.conn.simulation.saveState(path)
+
+    def load_state(self, path):
+        self.conn.simulation.loadState(path)
+        self.curr_time = self.conn.simulation.getTime()
+
     def _advance(self, seconds, m):
         end = self.curr_time + seconds
         while self.curr_time < end - 1e-9 and self.curr_time < self.max_steps:
+            if self.sync_mode:
+                self.sync(self.curr_time + self.tick)
             self.conn.simulationStep()
             self.curr_time = self.conn.simulation.getTime()
 
@@ -604,6 +678,7 @@ class SumoDTEnv(gym.Env):
         self.curr_time = 0.0
         self._reset_counters()
         self.current_action = 0
+        self._synced = set()
         if self.predictor is not None:
             self.predictor.reset()
         if self.control_signals:
