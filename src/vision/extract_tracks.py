@@ -16,7 +16,8 @@ Every point keeps its real timestamp, so the simulation can be compared
 with the video at the same moment.
 
 Output: outputs/traffic_data.json (the previous file is kept as
-outputs/traffic_data_v1.json) and results/vision_metrics.json.
+outputs/traffic_data_v1.json), outputs/tracks_boxes.json (detection boxes
+for the demo video) and results/vision_metrics.json.
 
 Usage: python src/vision/extract_tracks.py
 """
@@ -45,6 +46,13 @@ MIN_SECONDS = 0.5          # drop tracks shorter than this
 STITCH_GAP_S = 1.5         # max time gap to join fragments
 STITCH_DIST_M = 4.0        # max distance between prediction and next start
 STATIC_M = 2.0             # total movement below this = standing (queued)
+# Second pass for tracks that start inside the junction (the detector often
+# loses cars while they cross): wider gap and distance, same direction.
+JUNCTION_GAP_S = 3.0
+JUNCTION_DIST_M = 12.0
+# Third pass for queued cars that get a new ID after the tracker loses them
+STANDING_GAP_S = 6.0
+STANDING_DIST_M = 3.0
 
 
 def load_transform():
@@ -79,24 +87,28 @@ def detect_and_track(video_path):
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS)
     mask = road_mask((int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))))
-    tracks = defaultdict(lambda: {'t': [], 'px': [], 'conf': []})
+    tracks = defaultdict(lambda: {'t': [], 'px': [], 'conf': [], 'box': []})
     frame_idx, dets_per_frame = 0, []
     while True:
         ok, frame = cap.read()
         if not ok:
             break
         if frame_idx % STRIDE == 0:
+            # agnostic_nms: one box per car even if it is detected as both
+            # "car" and "traffic light"
             r = model.track(frame, persist=True, conf=0.2, iou=0.5, classes=VEHICLE_CLASSES,
-                            tracker=tracker, verbose=False)[0]
+                            agnostic_nms=True, tracker=tracker, verbose=False)[0]
             n = 0
             if r.boxes is not None and r.boxes.id is not None:
-                for (cx, cy, _, _), tid, c in zip(r.boxes.xywh.cpu().numpy(), r.boxes.id.cpu().numpy().astype(int),
-                                                  r.boxes.conf.cpu().numpy()):
+                for (cx, cy, bw, bh), tid, c in zip(r.boxes.xywh.cpu().numpy(), r.boxes.id.cpu().numpy().astype(int),
+                                                    r.boxes.conf.cpu().numpy()):
                     if not mask[min(int(cy), mask.shape[0] - 1), min(int(cx), mask.shape[1] - 1)]:
                         continue
                     tracks[tid]['t'].append(frame_idx / fps)
                     tracks[tid]['px'].append((float(cx), float(cy)))
                     tracks[tid]['conf'].append(float(c))
+                    tracks[tid]['box'].append([round(float(cx - bw / 2), 1), round(float(cy - bh / 2), 1),
+                                               round(float(cx + bw / 2), 1), round(float(cy + bh / 2), 1)])
                     n += 1
             dets_per_frame.append(n)
             if frame_idx % 600 == 0:
@@ -113,10 +125,17 @@ def smooth(xy, k=5):
     return np.c_[np.convolve(pad[:, 0], ker, 'valid'), np.convolve(pad[:, 1], ker, 'valid')]
 
 
-def stitch(tracks):
-    """Greedy join of fragments: end of A -> start of B, by predicted position."""
+def stitch(tracks, max_gap=STITCH_GAP_S, max_dist=STITCH_DIST_M, only_starts_in=None, standing=False):
+    """
+    Greedy join of fragments: end of A -> start of B, by predicted position.
+    only_starts_in: optional function(point) -> bool; if given, only tracks B
+    whose start satisfies it are joined, and A and B must move in a similar
+    direction.
+    standing: only join when A ends standing still (queued car re-detected).
+    """
     items = sorted(tracks.items(), key=lambda kv: kv[1]['t'][0])
-    merged = {tid: {'t': list(d['t']), 'm': list(map(tuple, d['m']))} for tid, d in items}
+    merged = {tid: {'t': list(d['t']), 'm': list(map(tuple, d['m'])), 'box': list(d['box']),
+                    'parts': list(d.get('parts', [tid]))} for tid, d in items}
     joins = 0
     changed = True
     while changed:
@@ -128,22 +147,76 @@ def stitch(tracks):
             ta, pa = a['t'][-1], np.array(a['m'][-1])
             k = min(len(a['t']) - 1, 10)
             va = (pa - np.array(a['m'][-1 - k])) / max(a['t'][-1] - a['t'][-1 - k], 1e-6) if k else np.zeros(2)
-            best, best_d = None, STITCH_DIST_M
+            if standing:
+                if np.linalg.norm(va) > 1.0:
+                    continue
+                va = np.zeros(2)
+            best, best_d = None, max_dist
             for b_id, b in merged.items():
                 if b_id == a_id:
                     continue
                 gap = b['t'][0] - ta
-                if 0 < gap <= STITCH_GAP_S:
-                    d = np.linalg.norm(pa + va * gap - np.array(b['m'][0]))
-                    if d < best_d:
-                        best, best_d = b_id, d
+                if not (0 < gap <= max_gap):
+                    continue
+                if only_starts_in is not None:
+                    if not only_starts_in(b['m'][0]):
+                        continue
+                    kb = min(len(b['m']) - 1, 10)
+                    vb = np.array(b['m'][kb]) - np.array(b['m'][0])
+                    if np.linalg.norm(va) > 1 and np.linalg.norm(vb) > 1 and \
+                            np.dot(va, vb) / (np.linalg.norm(va) * np.linalg.norm(vb)) < 0.3:
+                        continue  # moving in a different direction
+                d = np.linalg.norm(pa + va * gap - np.array(b['m'][0]))
+                if d < best_d:
+                    best, best_d = b_id, d
             if best is not None:
                 b = merged.pop(best)
                 a['t'] += b['t']
                 a['m'] += b['m']
+                a['box'] += b['box']
+                a['parts'] += b['parts']
                 joins += 1
                 changed = True
     return merged, joins
+
+
+def merge_duplicates(tracks, dist_m=2.5, share=0.6):
+    """
+    Merge tracks that are the same car detected twice at the same time
+    (e.g. a small "traffic light" box inside a "car" box): two tracks that
+    coexist and stay within `dist_m` for at least `share` of their common
+    time. The longer track is kept and gains the other's extra points.
+    """
+    ids = sorted(tracks, key=lambda i: -len(tracks[i]['t']))
+    removed, merges = set(), 0
+    for i, a_id in enumerate(ids):
+        if a_id in removed:
+            continue
+        a = tracks[a_id]
+        ta = np.round(np.array(a['t']), 3)
+        for b_id in ids[i + 1:]:
+            if b_id in removed:
+                continue
+            b = tracks[b_id]
+            tb = np.round(np.array(b['t']), 3)
+            if tb[0] > ta[-1] or tb[-1] < ta[0]:
+                continue
+            common, ia, ib = np.intersect1d(ta, tb, return_indices=True)
+            if len(common) < 3:
+                continue
+            d = np.linalg.norm(np.array(a['m'])[ia] - np.array(b['m'])[ib], axis=1)
+            if np.mean(d <= dist_m) >= share:
+                extra = [k for k in range(len(tb)) if tb[k] not in set(common)]
+                for k in extra:
+                    a['t'].append(b['t'][k]); a['m'].append(b['m'][k]); a['box'].append(b['box'][k])
+                order = np.argsort(a['t'])
+                a['t'] = [a['t'][k] for k in order]
+                a['m'] = [a['m'][k] for k in order]
+                a['box'] = [a['box'][k] for k in order]
+                ta = np.round(np.array(a['t']), 3)
+                removed.add(b_id)
+                merges += 1
+    return {k: v for k, v in tracks.items() if k not in removed}, merges
 
 
 def classify_od(net, xy, legs, slip_dest):
@@ -197,12 +270,23 @@ def main():
         if len(d['t']) < 2:
             continue
         m = smooth(to_m(np.array(d['px'])))
-        tracks[tid] = {'t': d['t'], 'm': m}
-    merged, joins = stitch(tracks)
+        tracks[tid] = {'t': d['t'], 'm': m, 'box': d['box']}
+    merged, dups = merge_duplicates({k: {'t': list(v['t']), 'm': [tuple(p) for p in v['m']], 'box': list(v['box'])}
+                                     for k, v in tracks.items()})
+    print(f"Merged {dups} duplicate detections of the same car -> {len(merged)} tracks")
+    merged, joins = stitch(merged)
     print(f"Stitched {joins} fragments -> {len(merged)} tracks")
 
     net = sumolib.net.readNet(os.path.join(base_dir, DEFAULT_NET))
-    out, dropped_short, no_od = [], 0, 0
+    junction = np.array(net.getNode('C').getShape(), dtype=np.float32)
+    in_junction = lambda p: cv2.pointPolygonTest(junction, (float(p[0]), float(p[1])), False) >= 0
+    merged, joins_j = stitch(merged, JUNCTION_GAP_S, JUNCTION_DIST_M, only_starts_in=in_junction)
+    joins += joins_j
+    print(f"Joined {joins_j} more tracks that started inside the junction -> {len(merged)} tracks")
+    merged, joins_s = stitch(merged, STANDING_GAP_S, STANDING_DIST_M, standing=True)
+    joins += joins_s
+    print(f"Joined {joins_s} re-detected queued cars -> {len(merged)} tracks")
+    out, boxes, dropped_short, no_od = [], [], 0, 0
     sx, ox, sy, oy = (vt['transform'][k] for k in ('sx', 'ox', 'sy', 'oy'))
     for tid, d in merged.items():
         t, xy = np.array(d['t']), np.array(d['m'])
@@ -222,12 +306,14 @@ def main():
             'times': [round(float(x), 3) for x in t],
             'positions': [[round(float(a), 1), round(float(b), 1)] for a, b in px],
         })
+        boxes.append({'id': int(tid), 't': [round(float(x), 3) for x in t], 'box': d['box']})
     out.sort(key=lambda v: v['depart'])
 
     lengths = [v['times'][-1] - v['times'][0] for v in out]
     metrics = {
         'frames_processed': len(dets), 'mean_tracked_per_frame': round(float(np.mean(dets)), 1),
-        'raw_tracks': len(raw), 'fragments_joined': joins,
+        'raw_tracks': len(raw), 'duplicates_merged': dups, 'fragments_joined': joins, 'junction_fragments_joined': joins_j,
+        'queued_redetections_joined': joins_s,
         'dropped_short': dropped_short, 'dropped_no_od': no_od,
         'vehicles': len(out), 'standing_vehicles': int(sum(v['is_static'] for v in out)),
         'track_seconds_median': round(float(np.median(lengths)), 2),
@@ -239,6 +325,10 @@ def main():
         shutil.copy(data_path, backup)
     with open(data_path, 'w') as f:
         json.dump(out, f)
+    # detection boxes of the kept vehicles, used by render_demo.py so the demo
+    # shows exactly the tracks the twin uses
+    with open(os.path.join(base_dir, 'outputs', 'tracks_boxes.json'), 'w') as f:
+        json.dump(boxes, f)
     os.makedirs(os.path.join(base_dir, 'results'), exist_ok=True)
     with open(os.path.join(base_dir, 'results', 'vision_metrics.json'), 'w') as f:
         json.dump(metrics, f, indent=2)

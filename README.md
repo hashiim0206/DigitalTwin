@@ -36,22 +36,35 @@ pytest tests                      # quick check that SUMO and the env work
 
 ## 🔄 Pipeline
 
-Every step writes its outputs, so you can start from any step. Steps 1 to 4 are already done for `data/input.mp4`.
+**One command reproduces every number and video in this README** (about 7 minutes on a laptop CPU):
 
-| Step | Command | Output |
+```bash
+python run_pipeline.py                  # all steps below except RL training
+python run_pipeline.py --from calibrate # restart from a step
+python run_pipeline.py --only accuracy demo
+```
+
+| Step | Script | Output |
 |---|---|---|
-| 1. Trajectories | `python src/vision/extract_tracks.py` | `outputs/traffic_data.json`, `results/vision_metrics.json` |
-| 2. Network | `python src/network/build_network.py` | `configs/intersection.net.xml` |
-| 3. Signal timing | `python src/calibration/estimate_signal.py` | `configs/observed_signal.yaml` |
-| 4. Calibration | `python src/calibration/calibrate_twin.py` | `outputs/best_params.json`, `results/calibration_metrics.json` |
-| 5. Queue predictor | `python src/control/train_predictor.py` | `models/queue_predictor.pt`, `results/predictor_metrics.json` |
-| 6. Train agents | `python src/control/train.py` and `python src/control/train_baseline.py` | `outputs/rl_logs*/` |
-| 7. Evaluate | `python src/control/evaluate.py` | `results/evaluation_metrics.csv` |
-| 8. Ablation | `python src/control/ablation.py` | `results/ablation_metrics.csv` |
-| 9. Demo video | `python src/render_demo.py` | `outputs/demo.mp4` |
-| 10. Dashboard | `streamlit run src/app.py` | `http://localhost:8501` |
+| vision | `src/vision/extract_tracks.py` | `outputs/traffic_data.json`, `outputs/tracks_boxes.json`, `results/vision_metrics.json` |
+| network | `src/network/build_network.py` | `configs/intersection.net.xml` |
+| signal | `src/calibration/estimate_signal.py` | `configs/observed_signal.yaml` |
+| calibrate | `src/calibration/calibrate_twin.py` | `outputs/best_params.json`, `results/calibration_metrics.json` |
+| accuracy | `src/evaluate_twin.py` | `results/twin_accuracy.json` |
+| predictor | `src/control/train_predictor.py` | `models/queue_predictor.pt`, `results/predictor_metrics.json` |
+| demo | `src/render_demo.py` | `outputs/demo.mp4` |
 
-Add `--fast` to steps 6 to 8 to use `experiments/rl_config_fast.yaml` (100K timesteps, about 1.5 to 2 hours per agent on a laptop CPU). The full config is 300K timesteps (about 5 hours per agent). Both agents always get the same budget and settings.
+The demo video draws the exact tracks saved by the vision step (no separate detection run), and every vehicle has the same ID and color in the real and twin panels.
+
+RL training and evaluation take hours, so they are run separately:
+
+```bash
+python src/control/train.py --fast          # Digital-Twin agent
+python src/control/train_baseline.py --fast # Delay-Only agent (same budget)
+python src/control/evaluate.py --fast       # results/evaluation_metrics.csv
+python src/control/ablation.py --fast       # results/ablation_metrics.csv
+```
+`--fast` = 100K timesteps (about 1.5 to 2 hours per agent on a laptop CPU). Without it, 300K (about 5 hours).
 
 `configs/video_transform.yaml` maps SUMO meters to video pixels. `src/calibration/fit_video_transform.py` refits it from stop-line landmarks and saves `outputs/transform_check.png`. `outputs/network_check.png` shows the network over the video.
 
@@ -93,32 +106,42 @@ Built from `outputs/background_median.png` (median of 120 frames, cars removed):
 
 ## 📊 Results
 
-**Vision** (`results/vision_metrics.json`): 255 tracks, about 17 tracked per frame, median track 2.1 s (90th percentile 8.2 s), 61 broken tracks joined. 73 tracks that start mid-junction after the clip begins are treated as broken pieces of vehicles already in the simulation and are not inserted again.
+All numbers come from the files in `results/`, written by `run_pipeline.py`.
 
-**Observed signal** (`configs/observed_signal.yaml`): North-South green 0 to 21 s, East-West green 25 to 52 s, with permitted left turns.
+**How accurate is the twin?** (`results/twin_accuracy.json`, replay of the video, 3 seeds)
 
-**Calibration** (`results/calibration_metrics.json`), replay with the observed signal, measured on seeds not used for tuning:
+| Measure | Value |
+|---|---|
+| Tracked vehicles simulated in SUMO | **234 / 234 (100%)** |
+| Real vehicle-time where the twin car is within 10 m | **31%** |
+| ... within 5 m (about one car length) | 19% |
+| When a twin car exists: within 10 m / median error | 46% / 10.9 m |
+| Real vehicle-time with a twin car at that moment | 67% |
+| Speed of moving cars, real vs twin (median) | 15.6 vs 4.0 m/s |
+| Vehicle count vs manual count (`data/gg.csv`) | 234 vs 278 (84%) |
+| Straight / left / right, video vs manual | 147/150, 29/58, 58/67 |
 
-| | Median position error | Mean position error |
-|---|---|---|
-| SUMO default drivers | 12.6 m | 21.8 m |
-| Calibrated drivers | **11.9 m** | **17.9 m** |
+In plain terms: every detected car is simulated and queued cars are placed accurately (about 3 m), but moving cars in the twin are too slow and often more than 10 m off. The main reason is the input data (see Limitations): tracks are short, so cars enter the twin late or at the wrong spot and block each other.
 
-Real vehicle-time with no simulated match: 30% with defaults, 26% calibrated.
+**Calibration** (`results/calibration_metrics.json`, seeds not used for tuning): mean position error 17.7 m with SUMO default drivers vs 16.5 m calibrated (median 11.4 m vs 10.9 m). A small gain; driver parameters cannot fix the data issues above.
 
-**Queue predictor** (`results/predictor_metrics.json`): 30 s ahead, validation error 1.60 vehicles per approach vs 6.69 for "queues stay the same".
+**Vision** (`results/vision_metrics.json`): about 17 tracked cars per frame; median track 2.4 s (90th percentile 11.3 s); 107 broken tracks joined.
 
-**RL evaluation:** run steps 6 and 7. `results/evaluation_metrics.csv` reports mean and standard deviation over 10 seeds for the observed signal, the Delay-Only agent, and the Digital-Twin agent.
+**Observed signal** (`configs/observed_signal.yaml`): North-South green 0 to 23 s, East-West green 27 to 55 s, with permitted left turns.
+
+**Queue predictor** (`results/predictor_metrics.json`): 30 s ahead, validation error 2.1 vehicles per approach vs 6.2 for "queues stay the same".
+
+**RL evaluation:** run the RL commands above. `results/evaluation_metrics.csv` reports mean and standard deviation over 10 seeds for the observed signal, the Delay-Only agent, and the Digital-Twin agent.
 
 ---
 
 ## ⚠️ Limitations
 
-* **Detection.** The COCO-trained YOLOv8n misses many top-down cars (about 17 tracked of roughly 50 to 70 visible), and it labels north-south cars as "traffic light" (handled by keeping that class on the road surface). Tracks are short and many begin inside the junction. `src/vision/finetune_detector.py` fine-tunes on VisDrone (aerial images, needs a GPU) to fix this.
-* **Fidelity ceiling.** About 26% of tracked vehicle-time has no simulated match (vehicles leave earlier or later than in the video). Position error is reported as both median and mean because a few diverging vehicles pull the mean up.
+* **Detection (main limit).** The COCO-trained YOLOv8n misses many top-down cars (about 17 tracked of roughly 50 to 70 visible) and labels north-south cars as "traffic light" (handled by keeping that class on the road surface). Tracks are short (median 2.4 s), so cars enter the twin late or at the wrong spot. This limits every accuracy number above. `src/vision/finetune_detector.py` fine-tunes on VisDrone (aerial images, needs a GPU); then rerun `python run_pipeline.py`.
+* **Twin speed.** Moving cars in the twin are slower than in the video (median 4.0 vs 15.6 m/s) because short, overlapping tracks make twin cars block each other.
 * **Network geometry.** Lane counts and turn assignments are read from a 480p frame and partly inferred from lane markings. Check against satellite imagery of the site if available.
 * **Signal timing.** Estimated from one 56-second clip, so only one cycle is observed.
-* **Calibration.** `accel` ended at the lower edge of its search range (1.0 m/s²), which can indicate the model is compensating for other errors.
+* **Calibration.** `tau` and `decel` end at the edge of their (realistic) search ranges, a sign the model is compensating for data errors.
 * **Episodes.** One 60-second scenario (12 decisions per episode), so evaluation uses 10 seeds and reports standard deviation.
 * **Video source.** `data/input.mp4` is a third-party video (YouTube, with a clideo.com watermark). Credit the source or use your own footage when sharing.
 
@@ -143,7 +166,9 @@ DigitalTwin/
 │   └── queue_predictor.pt          # trained LSTM queue predictor
 ├── outputs/                        # trajectories, params, logs, demo video
 ├── results/                        # metrics files
+├── run_pipeline.py                 # runs every step in order
 ├── src/
+│   ├── evaluate_twin.py            # twin accuracy report
 │   ├── vision/
 │   │   ├── extract_tracks.py       # detection, tracking, stitching, OD
 │   │   └── finetune_detector.py    # VisDrone fine-tuning (GPU)

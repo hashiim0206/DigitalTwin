@@ -10,26 +10,29 @@
     "speedFactor": 1.0
   },
   "best_params": {
-    "accel": 1.003,
-    "decel": 5.668,
-    "sigma": 0.762,
-    "minGap": 1.773,
-    "tau": 1.854,
-    "speedFactor": 0.915
+    "accel": 2.07,
+    "decel": 3.021,
+    "sigma": 0.58,
+    "minGap": 1.744,
+    "tau": 1.593,
+    "speedFactor": 1.029
   },
   "params_at_search_bound": [
-    "accel"
+    "decel",
+    "tau"
   ],
   "defaults_on_new_seeds": {
-    "objective_m": 24.243929143428122,
-    "position_error_m": 21.76521003869676,
-    "median_error_m": 12.558658800888571,
-    "missing_share": 0.3010057471264368
+    "objective_m": 43.24835499249552,
+    "speed_error_mps": 10.66419908462416,
+    "position_error_m": 17.68389232239963,
+    "median_error_m": 11.369460231733463,
+    "missing_share": 0.3439450686641698
   },
   "calibrated_on_new_seeds": {
-    "objective_m": 21.037596042729817,
-    "position_error_m": 17.88770261308728,
-    "median_error_m": 11.910968790546997,
-    "missing_share": 0.2600574712643678
+    "objective_m": 42.60745040380141,
+    "speed_error_mps": 10.860290140669472,
+    "position_error_m": 16.450826854927946,
+    "median_error_m": 10.911237101367103,
+    "missing_share": 0.3274032459425718
   }
 }

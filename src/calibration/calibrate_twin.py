@@ -11,6 +11,11 @@ moment. Objective (meters, lower is better):
     mean position error over all real vehicle-ticks
     (a real vehicle with no simulated match counts as `missing_penalty_m`;
     broken tracks that start mid-junction are excluded, see env.fragments)
+    + SPEED_WEIGHT * mean absolute speed error (m/s) of matched moving vehicles
+
+The speed term matters: without it the optimizer can lower the error by
+making cars slow (slow cars stay in the network longer, so fewer real
+vehicles go unmatched), which makes the twin visibly slower than the video.
 
 Writes outputs/best_params.json and results/calibration_metrics.json
 (baseline = SUMO defaults, so the improvement is measured on the same data).
@@ -30,23 +35,24 @@ base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 sys.path.append(os.path.join(base_dir, 'src', 'control'))
 from env import SumoDTEnv  # noqa: E402
 
-SPACE = {  # realistic ranges for urban arterial driving
-    'accel': (1.0, 3.5),
-    'decel': (2.5, 6.0),
-    'sigma': (0.0, 0.8),
-    'minGap': (1.0, 3.5),
-    'tau': (0.5, 2.0),
-    'speedFactor': (0.8, 1.3),
+SPACE = {  # realistic ranges for urban arterial driving (literature values)
+    'accel': (1.5, 3.5),
+    'decel': (3.0, 5.5),
+    'sigma': (0.1, 0.6),
+    'minGap': (1.5, 3.0),
+    'tau': (0.8, 1.6),
+    'speedFactor': (0.9, 1.25),
 }
-DEFAULTS = {'accel': 2.6, 'decel': 4.5, 'sigma': 0.5, 'minGap': 2.5, 'tau': 1.0, 'speedFactor': 1.0}
+DEFAULTS = {'accel': 2.6, 'decel': 4.5, 'sigma': 0.5, 'minGap': 2.5, 'tau': 1.0, 'speedFactor': 1.0}  # SUMO defaults
 MISSING_PENALTY_M = 30.0
+SPEED_WEIGHT = 2.0  # meters of objective per m/s of speed error
 SEEDS = [11, 22]
 
 
 def replay_error(env, params, seeds=SEEDS):
     env.car_params = params
     env._write_vtype_file()
-    errs, n_missing, n_ticks = [], 0, 0
+    errs, speed_errs, n_missing, n_ticks = [], [], 0, 0
     for seed in seeds:
         env.reset(seed=seed)
         while env.curr_time < env.max_steps:
@@ -62,11 +68,16 @@ def replay_error(env, params, seeds=SEEDS):
                 n_ticks += 1
                 if vid in active:
                     errs.append(float(np.linalg.norm(real[k] - np.array(env.conn.vehicle.getPosition(vid)))))
+                    v_real = env.real_speed(vid, k)
+                    if v_real is not None and v_real > 2.0:  # moving cars only
+                        speed_errs.append(abs(env.conn.vehicle.getSpeed(vid) - v_real))
                 else:
                     n_missing += 1
     total = sum(errs) + n_missing * MISSING_PENALTY_M
+    speed_mae = float(np.mean(speed_errs)) if speed_errs else 0.0
     return {
-        'objective_m': total / max(n_ticks, 1),
+        'objective_m': total / max(n_ticks, 1) + SPEED_WEIGHT * speed_mae,
+        'speed_error_mps': speed_mae,
         'position_error_m': float(np.mean(errs)) if errs else float('nan'),
         'median_error_m': float(np.median(errs)) if errs else float('nan'),
         'missing_share': n_missing / max(n_ticks, 1),

@@ -1,10 +1,14 @@
 """
 render_demo.py
-Side-by-side demo video:
-  left   real video with YOLOv8 detections and tracking trails
-  right  SUMO digital twin replay of the same vehicles, drawn in the same
-         frame using configs/video_transform.yaml, with live signal states
-  bottom live stats (time, detections, simulated vehicles, queues, error)
+Side-by-side demo video, built only from the pipeline's own outputs:
+  left   the real video with the tracked vehicles from
+         outputs/tracks_boxes.json (written by src/vision/extract_tracks.py)
+  right  the SUMO digital twin of the same vehicles, drawn in the same frame
+         (configs/video_transform.yaml), with live signal states
+Every vehicle has the same ID and color on both sides, so each detected car
+can be matched to its simulated twin.
+  bottom live stats and the accuracy from results/twin_accuracy.json
+         (written by src/evaluate_twin.py)
 
 Usage:
   python src/render_demo.py                   # full video -> outputs/demo.mp4
@@ -15,10 +19,11 @@ Requires ffmpeg on PATH.
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
-from collections import defaultdict, deque
+from collections import deque
 
 import cv2
 import numpy as np
@@ -27,12 +32,9 @@ import sumolib
 base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(base_dir, 'src', 'control'))
 from env import SumoDTEnv  # noqa: E402
-sys.path.append(os.path.join(base_dir, 'src', 'vision'))
-from extract_tracks import VEHICLE_CLASSES, road_mask  # noqa: E402
 
 OUT_FPS = 30
 HEADER, FOOTER = 44, 44
-
 BG = (28, 30, 34)
 ROAD = (70, 72, 78)
 TEXT = (235, 235, 235)
@@ -40,34 +42,33 @@ MUTED = (160, 165, 175)
 SIG = {'G': (60, 200, 90), 'y': (40, 200, 240), 'r': (60, 60, 230)}
 
 
-def track_color(i):
+def vid_color(i):
     rng = np.random.default_rng(int(i) * 7919)
-    c = rng.integers(80, 255, 3)
+    c = rng.integers(90, 255, 3)
     return int(c[0]), int(c[1]), int(c[2])
 
 
+def label(img, text, org, scale=0.55, color=TEXT, thick=1):
+    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick, cv2.LINE_AA)
+
+
 def build_road_layer(env, w, h):
-    """Static background: lanes and junction drawn in video pixel space."""
     img = np.full((h, w, 3), BG, np.uint8)
     net = sumolib.net.readNet(env.net_file, withInternal=True)
     lane_px = max(int(3.2 * abs(env._vt[0])), 2)
     for node in net.getNodes():
-        shape = node.getShape()
-        if len(shape) >= 3:
-            cv2.fillPoly(img, [env.sumo_to_video(shape).astype(np.int32)], ROAD)
+        if len(node.getShape()) >= 3:
+            cv2.fillPoly(img, [env.sumo_to_video(node.getShape()).astype(np.int32)], ROAD)
     for edge in net.getEdges(withInternal=True):
         for lane in edge.getLanes():
-            pts = env.sumo_to_video(lane.getShape()).astype(np.int32)
-            cv2.polylines(img, [pts], False, ROAD, lane_px, cv2.LINE_AA)
-    for edge in net.getEdges():  # lane separators on normal edges only
+            cv2.polylines(img, [env.sumo_to_video(lane.getShape()).astype(np.int32)], False, ROAD, lane_px, cv2.LINE_AA)
+    for edge in net.getEdges():
         for lane in edge.getLanes():
-            pts = env.sumo_to_video(lane.getShape()).astype(np.int32)
-            cv2.polylines(img, [pts], False, (95, 98, 105), 1, cv2.LINE_AA)
+            cv2.polylines(img, [env.sumo_to_video(lane.getShape()).astype(np.int32)], False, (95, 98, 105), 1, cv2.LINE_AA)
     return img
 
 
 def stop_lines(env):
-    """Stop-line segment and controlled link indices for each approach."""
     links = env.conn.trafficlight.getControlledLinks(env.tls_id)
     out = {}
     for a in ['N', 'S', 'E', 'W']:
@@ -80,38 +81,26 @@ def stop_lines(env):
 
 def draw_signals(img, env, lines):
     state = env.conn.trafficlight.getRedYellowGreenState(env.tls_id)
-    for a, (seg, idx) in lines.items():
+    for seg, idx in lines.values():
         s = [state[i] for i in idx]
         c = SIG['G'] if any(ch in 'Gg' for ch in s) else SIG['y'] if 'y' in s else SIG['r']
         cv2.line(img, tuple(seg[0]), tuple(seg[1]), c, 5, cv2.LINE_AA)
 
 
-def draw_vehicles(img, env):
-    s = abs(env._vt[0])
-    for vid in env.conn.vehicle.getIDList():
-        xy = env.sumo_to_video([env.conn.vehicle.getPosition(vid)])[0]
-        ang = env.conn.vehicle.getAngle(vid)
-        speed = env.conn.vehicle.getSpeed(vid)
-        color = (60, 200, 90) if speed > 2 else (60, 90, 235)
-        box = cv2.boxPoints(((float(xy[0]), float(xy[1])), (1.9 * s, 4.8 * s), float(ang)))
-        cv2.fillPoly(img, [box.astype(np.int32)], color, cv2.LINE_AA)
-        cv2.polylines(img, [box.astype(np.int32)], True, (20, 20, 20), 1, cv2.LINE_AA)
-
-
-def label(img, text, org, scale=0.55, color=TEXT, thick=1):
-    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick, cv2.LINE_AA)
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--seconds', type=float, default=None)
-    ap.add_argument('--model', default=None, help='PPO model zip to control signals (default: fixed-time)')
+    ap.add_argument('--model', default=None, help='PPO model zip to control signals (default: observed timing)')
     ap.add_argument('--out', default=os.path.join(base_dir, 'outputs', 'demo.mp4'))
-    ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--seed', type=int, default=101)
     args = ap.parse_args()
 
-    from ultralytics import YOLO
-    yolo = YOLO(os.path.join(base_dir, 'models', 'yolov8n.pt'))
+    with open(os.path.join(base_dir, 'outputs', 'tracks_boxes.json')) as f:
+        tracks = json.load(f)
+    for tr in tracks:
+        tr['t'] = np.array(tr['t'])
+    acc_path = os.path.join(base_dir, 'results', 'twin_accuracy.json')
+    acc = json.load(open(acc_path)) if os.path.exists(acc_path) else None
 
     cap = cv2.VideoCapture(os.path.join(base_dir, 'data', 'input.mp4'))
     src_fps = cap.get(cv2.CAP_PROP_FPS)
@@ -124,16 +113,14 @@ def main():
     if args.model:
         from stable_baselines3 import PPO
         model = PPO.load(args.model)
-    env = SumoDTEnv(control_signals=model is not None, use_predictor=model is not None and
-                    model.observation_space.shape[0] == 12, step_length=1.0 / OUT_FPS)
+    env = SumoDTEnv(control_signals=model is not None,
+                    use_predictor=model is not None and model.observation_space.shape[0] == 12,
+                    step_length=1.0 / OUT_FPS)
     env.max_steps = duration + 1
-    obs, _ = env.reset(seed=args.seed)
+    env.reset(seed=args.seed)
     roads = build_road_layer(env, W, H)
     lines = stop_lines(env)
     plan = "PPO agent signals" if model is not None else "signal timing observed in video"
-    mask = road_mask((H, W))
-    tracker = os.path.join(base_dir, 'configs', 'bytetrack_aerial.yaml')
-    pending = None  # (time, action) for a green after yellow
 
     canvas_w, canvas_h = 2 * W, H + HEADER + FOOTER
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
@@ -143,12 +130,12 @@ def main():
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
         '-movflags', '+faststart', args.out], stdin=subprocess.PIPE)
 
-    trails = defaultdict(lambda: deque(maxlen=40))
-    seen_ids = set()
-    m = defaultdict(float)
-    next_decision = env.action_step
+    m = {k: 0.0 for k in ('delay', 'fidelity', 'path_dev', 'arrived', 'ticks')}
+    trails = {}
+    pending, next_decision = None, env.action_step
     frame_idx, out_idx = 0, 0
-    err_hist = deque(maxlen=OUT_FPS)
+    half = 0.6 * stride / src_fps
+    px_per_m = abs(env._vt[0])
 
     while True:
         ok, frame = cap.read()
@@ -159,27 +146,7 @@ def main():
             continue
         t = frame_idx / src_fps
 
-        # ---- left: detection and tracking
-        res = yolo.track(frame, persist=True, conf=0.2, iou=0.5, classes=VEHICLE_CLASSES,
-                         tracker=tracker, verbose=False)[0]
-        left = frame.copy()
-        n_det = 0
-        if res.boxes is not None and res.boxes.id is not None:
-            for (x1, y1, x2, y2), tid in zip(res.boxes.xyxy.cpu().numpy().astype(int),
-                                             res.boxes.id.cpu().numpy().astype(int)):
-                if not mask[min((y1 + y2) // 2, H - 1), min((x1 + x2) // 2, W - 1)]:
-                    continue
-                n_det += 1
-                seen_ids.add(int(tid))
-                c = track_color(tid)
-                trails[tid].append(((x1 + x2) // 2, (y1 + y2) // 2))
-                pts = np.array(trails[tid], np.int32)
-                if len(pts) > 1:
-                    cv2.polylines(left, [pts], False, c, 2, cv2.LINE_AA)
-                cv2.rectangle(left, (x1, y1), (x2, y2), c, 2, cv2.LINE_AA)
-                label(left, str(tid), (x1, max(y1 - 3, 10)), 0.38, c, 1)
-
-        # ---- right: digital twin
+        # ---- digital twin up to time t
         while env.curr_time < t - 1e-9:
             if model is not None:
                 if pending and env.curr_time >= pending[0] - 1e-9:
@@ -193,39 +160,74 @@ def main():
                         pending = (env.curr_time + env.yellow_time, action)
                     next_decision += env.action_step
             env._advance(env.step_length, m)
+        in_twin = set(env.conn.vehicle.getIDList())
+
+        # ---- left: tracked vehicles from the pipeline output
+        left = frame.copy()
+        n_det, n_matched, n_close = 0, 0, 0
+        for tr in tracks:
+            times = tr['t']
+            if t < times[0] - half or t > times[-1] + half:
+                continue
+            k = int(np.argmin(np.abs(times - t)))
+            if abs(times[k] - t) > half:
+                continue
+            tw = env.twin_of(f"v_{tr['id']}")
+            num = tw.split('_')[1]
+            x1, y1, x2, y2 = map(int, tr['box'][k])
+            c = vid_color(num)
+            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+            trails.setdefault(tr['id'], deque(maxlen=40)).append((cx, cy))
+            pts = np.array(trails[tr['id']], np.int32)
+            if len(pts) > 1:
+                cv2.polylines(left, [pts], False, c, 2, cv2.LINE_AA)
+            n_det += 1
+            simulated = tw in in_twin
+            cv2.rectangle(left, (x1, y1), (x2, y2), c, 2 if simulated else 1, cv2.LINE_AA)
+            label(left, num, (x1, max(y1 - 3, 10)), 0.38, c)
+            if simulated:
+                n_matched += 1
+                pos = env.sumo_to_video([env.conn.vehicle.getPosition(tw)])[0]
+                if np.hypot(pos[0] - cx, pos[1] - cy) <= 10 * px_per_m:
+                    n_close += 1
+
+        # ---- right: twin, same ids and colors
         right = roads.copy()
         draw_signals(right, env, lines)
-        draw_vehicles(right, env)
-        pe, _ = env._compute_fidelity_penalty()
-        if pe > 0:
-            err_hist.append(pe)
+        for vid in in_twin:
+            xy = env.sumo_to_video([env.conn.vehicle.getPosition(vid)])[0]
+            box = cv2.boxPoints(((float(xy[0]), float(xy[1])), (1.9 * px_per_m, 4.8 * px_per_m),
+                                 float(env.conn.vehicle.getAngle(vid)))).astype(np.int32)
+            num = vid.split('_')[1]
+            c = vid_color(num)
+            cv2.fillPoly(right, [box], c, cv2.LINE_AA)
+            cv2.polylines(right, [box], True, (20, 20, 20), 1, cv2.LINE_AA)
+            label(right, num, (int(xy[0]) + 8, int(xy[1]) - 6), 0.33, c)
 
         # ---- compose
         canvas = np.full((canvas_h, canvas_w, 3), BG, np.uint8)
         canvas[HEADER:HEADER + H, :W] = left
         canvas[HEADER:HEADER + H, W:] = right
         cv2.line(canvas, (W, HEADER), (W, HEADER + H), (90, 90, 90), 2)
-        label(canvas, "REAL  |  YOLOv8 detection + tracking", (14, 29), 0.65, TEXT, 2)
+        label(canvas, "REAL  |  YOLOv8 + ByteTrack tracks", (14, 29), 0.65, TEXT, 2)
         label(canvas, f"DIGITAL TWIN  |  SUMO, {plan}", (W + 14, 29), 0.65, TEXT, 2)
+        label(canvas, "same ID + color = same vehicle", (2 * W - 270, 29), 0.45, MUTED)
 
-        q = env._queues()
         y = HEADER + H + 29
         label(canvas, f"t = {t:5.1f} s", (14, y))
-        label(canvas, f"vehicles detected: {n_det:3d}", (150, y))
-        label(canvas, f"unique tracks: {len(seen_ids):4d}", (400, y), color=MUTED)
-        label(canvas, f"simulated: {len(env.conn.vehicle.getIDList()):3d}", (W + 14, y))
-        label(canvas, f"queues N {int(q[0])}  S {int(q[1])}  E {int(q[2])}  W {int(q[3])}", (W + 190, y))
-        if err_hist:
-            label(canvas, f"position error vs video: {np.mean(err_hist):4.1f} m", (W + 520, y), color=MUTED)
-        # legend
-        for i, (txt, c) in enumerate([("moving", (60, 200, 90)), ("stopped", (60, 90, 235))]):
-            x = 2 * W - 180 + i * 88
-            cv2.rectangle(canvas, (x, 16), (x + 12, 28), c, -1)
-            label(canvas, txt, (x + 16, 28), 0.45, MUTED)
+        label(canvas, f"tracked now: {n_det}", (150, y))
+        label(canvas, f"simulated: {n_matched}/{n_det}", (330, y))
+        label(canvas, f"twin within 10 m: {n_close}/{n_matched}", (540, y), color=MUTED)
+        q = env._queues()
+        label(canvas, f"twin cars: {len(in_twin):3d}", (W + 14, y))
+        label(canvas, f"queues N {int(q[0])} S {int(q[1])} E {int(q[2])} W {int(q[3])}", (W + 160, y))
+        if acc:
+            label(canvas, f"whole clip: {acc['position']['within_10m_of_all_real_time_pct']}% of tracked time "
+                          f"within 10 m", (W + 440, y), 0.5, MUTED)
 
         ff.stdin.write(canvas.tobytes())
         out_idx += 1
-        if out_idx % 150 == 0:
+        if out_idx % 300 == 0:
             print(f"  {t:5.1f} s rendered", flush=True)
         frame_idx += 1
 

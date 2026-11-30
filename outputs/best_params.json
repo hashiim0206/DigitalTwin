@@ -1,8 +1,8 @@
 {
-    "accel": 1.003,
-    "decel": 5.668,
-    "sigma": 0.762,
-    "minGap": 1.773,
-    "tau": 1.854,
-    "speedFactor": 0.915
+    "accel": 2.07,
+    "decel": 3.021,
+    "sigma": 0.58,
+    "minGap": 1.744,
+    "tau": 1.593,
+    "speedFactor": 1.029
 }

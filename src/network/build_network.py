@@ -34,6 +34,8 @@ with open(os.path.join(base_dir, 'configs', 'video_transform.yaml')) as f:
     T = yaml.safe_load(f)['transform']
 
 LANE_W = 3.3
+SPEED = 20.12  # 45 mph; median tracked speed is 17.7 m/s, 85th percentile 25.5 m/s
+SLIP_SPEED = 11.18  # 25 mph on the curved slip lanes
 
 
 def m(px, py):
@@ -140,7 +142,8 @@ def write_inputs(d):
     with open(os.path.join(d, 'n.edg.xml'), 'w') as f:
         f.write('<edges>\n')
         for eid, (a, b, n, pts) in EDGES.items():
-            f.write(f'  <edge id="{eid}" from="{a}" to="{b}" numLanes="{n}" speed="17.88" '
+            sp = SLIP_SPEED if eid.endswith('_slip') else SPEED
+            f.write(f'  <edge id="{eid}" from="{a}" to="{b}" numLanes="{n}" speed="{sp}" '
                     f'width="{LANE_W}" spreadType="center" shape="{shape(*pts)}"/>\n')
         f.write('</edges>\n')
     with open(os.path.join(d, 'n.con.xml'), 'w') as f:

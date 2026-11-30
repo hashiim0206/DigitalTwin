@@ -272,6 +272,48 @@ class SumoDTEnv(gym.Env):
         return stats
 
     # ----------------------------------------------------- insertion plan
+    def real_speed(self, vid, k, window=0.5):
+        """Real speed (m/s) around point k, from about `window` seconds of track."""
+        times, xy = self.real_times[vid], self.real_trajectories[vid][1]
+        j = int(np.searchsorted(times, times[k] + window))
+        i = int(np.searchsorted(times, times[k] - window))
+        i, j = max(i, 0), min(j, len(times) - 1)
+        if j <= i or times[j] - times[i] < 0.2:
+            return None
+        return float(np.linalg.norm(xy[j] - xy[i]) / (times[j] - times[i]))
+
+    def _observed_speed(self, vid):
+        """Speed when first seen (m/s), capped at 25 m/s."""
+        if vid not in self.real_times:
+            return 0.0
+        v = self.real_speed(vid, 0)
+        return min(v, 25.0) if v is not None else 0.0
+
+    def twin_of(self, vid):
+        """Simulated vehicle id for a tracked vehicle id (one to one)."""
+        return vid
+
+    def _lanes_near(self, x, y, max_dist=2.5):
+        out = []
+        for l, _ in self.net.getNeighboringLanes(float(x), float(y), 6.0):
+            pos, dist = l.getClosestLanePosAndDist((float(x), float(y)))
+            if dist <= max_dist:
+                out.append((l, dist, pos))
+        return out
+
+    def _first_point_on_road(self, vid, step=0.2):
+        """Index of the first tracked point on a road lane, and the lanes there."""
+        times, xy = self.real_times[vid], self.real_trajectories[vid][1]
+        last_t = -1e9
+        for k in range(len(times)):
+            if times[k] - last_t < step:
+                continue
+            last_t = times[k]
+            cands = [c for c in self._lanes_near(*xy[k]) if c[0].getEdge().getID() in self._edge_leg]
+            if cands:
+                return k, cands
+        return None, []
+
     def _route(self, from_edge, to_edge):
         path, _ = self.net.getShortestPath(self.net.getEdge(from_edge), self.net.getEdge(to_edge))
         return [e.getID() for e in path] if path else None
@@ -289,17 +331,15 @@ class SumoDTEnv(gym.Env):
             labeled turn is impossible from that lane, the turn is taken from
             the lane instead.
         on an exit road      -> that road and position
-        inside the junction  -> start of its exit road if the video starts
-                                with it there; later junction starts are
-                                broken tracks and are skipped (self.fragments)
+        inside the junction  -> start of its exit road
+        Every tracked vehicle is simulated.
         otherwise            -> start of its approach road
 
-        Vehicles the vision step marked as standing are queued cars and
-        start at speed 0.
+        Every vehicle starts at the speed it had when first seen (standing
+        queued cars start at 0).
         """
-        plan, stats = [], dict(on_road=0, dest_from_lane=0, on_exit=0, in_junction=0, fragment_skipped=0,
-                                fallback=0, skipped=0)
-        self.fragments = set()
+        plan, stats = [], dict(on_road=0, dest_from_lane=0, on_exit=0, in_junction=0, fallback=0, skipped=0)
+        self.fragments = set()  # kept for compatibility; nothing is skipped
         for ev in self.traffic_data:
             vid = f"v_{ev['id']}"
             origin, dest = ev['origin'], ev['dest']
@@ -307,16 +347,19 @@ class SumoDTEnv(gym.Env):
                 stats['skipped'] += 1
                 continue
             leg = LEGS[origin]
-            speed = "0" if ev.get('is_static') else "avg"
+            speed = "0" if ev.get('is_static') else f"{self._observed_speed(vid):.1f}"
             entry = None
             ref = self.real_trajectories.get(vid)
+            depart = float(ev['depart'])
             if self.insert_at_observed and ref is not None:
-                x, y = map(float, ref[1][0])
-                cands = []
-                for l, _ in self.net.getNeighboringLanes(x, y, 6.0):
-                    pos, dist = l.getClosestLanePosAndDist((x, y))
-                    if dist <= 2.5:  # within the lane (3.3 m wide) plus tolerance
-                        cands.append((l, dist, pos))
+                # first tracked point that lies on a road (not inside the
+                # junction, where SUMO cannot insert); enter at that moment
+                k0, cands = self._first_point_on_road(vid)
+                if k0 is not None:
+                    depart = float(self.real_times[vid][k0])
+                    v0 = self.real_speed(vid, k0)
+                    if not ev.get('is_static'):
+                        speed = f"{min(v0, 25.0):.1f}" if v0 is not None else "avg"
                 approach = [c for c in cands if c[0].getEdge().getID() in (leg['start'], leg['signal'], leg['slip'])]
                 exits = [c for c in cands if self._edge_leg.get(c[0].getEdge().getID(), ('', ''))[0] == 'out']
                 if approach:
@@ -334,31 +377,25 @@ class SumoDTEnv(gym.Env):
                     road = lane.getEdge().getID()
                     route = self._route(road, LEGS[self._edge_leg[road][1]]['out'][0])
                     if route:
-                        entry = (route, str(lane.getIndex()), min(pos, lane.getLength() - 1.0), "avg")
+                        entry = (route, str(lane.getIndex()), min(pos, lane.getLength() - 1.0), speed)
                         stats['on_exit'] += 1
-                elif float(ev['depart']) > 1.0:
-                    # first seen inside the junction after the video starts:
-                    # almost always a broken track of a vehicle that is
-                    # already simulated, so it is not inserted again
-                    self.fragments.add(vid)
-                    stats['fragment_skipped'] += 1
-                    continue
                 else:
-                    # inside the junction when the video starts: start at the
-                    # beginning of its exit road
+                    # only ever seen inside the junction: start at the
+                    # beginning of its exit road when its track ends
+                    depart = float(self.real_times[vid][-1])
                     first_exit = LEGS[dest]['out'][-1]
                     route = self._route(first_exit, LEGS[dest]['out'][0])
                     if route:
-                        entry = (route, "best", 0.0, "avg")
+                        entry = (route, "best", 0.0, speed)
                         stats['in_junction'] += 1
             if entry is None:
                 route = self._route(leg['start'], LEGS[dest]['out'][0])
                 if not route:
                     stats['skipped'] += 1
                     continue
-                entry = (route, "best", 0.0, "avg")
+                entry = (route, "best", 0.0, "avg")  # far upstream: SUMO picks a speed
                 stats['fallback'] += 1
-            plan.append((float(ev['depart']), vid) + entry)
+            plan.append((depart, vid) + entry)
         plan.sort(key=lambda p: p[0])
         return plan, stats
 
@@ -371,9 +408,19 @@ class SumoDTEnv(gym.Env):
                     f'sigma="{p.get("sigma", 0.5)}" minGap="{p.get("minGap", 2.5)}" '
                     f'tau="{p.get("tau", 1.0)}" speedFactor="{p.get("speedFactor", 1.0)}" '
                     f'length="4.8" maxSpeed="70"/>\n')
+            step = self.step_length
             for depart, vid, route, lane, pos, speed in self.insertions:
-                f.write(f'    <vehicle id="{vid}" type="car" depart="{depart:.2f}" departLane="{lane}" '
-                        f'departPos="{pos:.1f}" departSpeed="{speed}" insertionChecks="none">\n'
+                # SUMO inserts on whole simulation steps: enter at the next
+                # step, moved forward by the distance driven until then
+                t_in = np.ceil(depart / step - 1e-9) * step
+                try:
+                    v = float(speed)
+                except ValueError:
+                    v = 0.0
+                lane_len = self.net.getEdge(route[0]).getLanes()[0].getLength()
+                pos_in = min(pos + v * (t_in - depart), lane_len - 0.5)
+                f.write(f'    <vehicle id="{vid}" type="car" depart="{t_in:.2f}" departLane="{lane}" '
+                        f'departPos="{pos_in:.1f}" departSpeed="{speed}" insertionChecks="none">\n'
                         f'        <route edges="{" ".join(route)}"/>\n    </vehicle>\n')
             f.write('</routes>\n')
 
@@ -385,6 +432,10 @@ class SumoDTEnv(gym.Env):
             "--error-log", os.path.join(self._tmp_dir, "sumo_errors.log"),
             "--collision.action", "warn", "--collision.check-junctions", "false",
             "--time-to-teleport", "-1",
+            # cars waiting for a gap inside the large junction can block each
+            # other forever (left-turners vs opposing through traffic); after
+            # 2 s a blocker is ignored, as drivers squeeze past in reality
+            "--ignore-junction-blocker", "2",
         ]
         if self.conn is None:
             traci.start(["sumo"] + args, label=self.label)
