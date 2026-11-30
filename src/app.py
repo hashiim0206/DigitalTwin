@@ -320,10 +320,10 @@ with tab3:
     st.header("Reinforcement Learning Controller")
     st.markdown("""
     The Deep RL agent dynamically optimizes signal phasing based on real-time traffic demand. 
-    **Objective**: Minimize aggregate traffic delay while strictly preserving trajectory realism (Fidelity Constraint).
+    **Objective**: Minimize traffic delay with a penalty on deviation from real video paths (fidelity term).
     """)
     
-    st.info("🧠 **Proactive Architecture**: Enhanced with PyTorch LSTM Queue Predictor (8-feature observation space predicting 30s arrival trends) + XAI Decision Transparency.")
+    st.info("Observation: current queues per approach, active phase, and an optional 30 s queue forecast from a trained LSTM (validated against a persistence baseline below).")
     
     df_rl = load_rl_metrics()
     
@@ -340,42 +340,29 @@ with tab3:
         st.metric("Current Reward State", f"{latest_reward:.1f}", delta=f"{improvement:.1f} (vs initialization)")
         
         st.divider()
-        st.subheader("Explainable AI (XAI) Decision Transparency")
-        st.markdown("Real-time decision attribution showing feature importance breakdown (Current Queues vs. 30s LSTM Forecasts):")
-        
-        col_x1, col_x2 = st.columns(2)
-        
-        # Dynamically compute XAI feature weights from real traffic_data.json
+        st.subheader("Approach Demand Share (from video)")
+        st.markdown("Share of observed vehicles by origin approach in the source video. "
+                    "This describes the input demand. It is not an attribution of the agent's decisions.")
         _traffic_path = os.path.join(OUTPUT_DIR, 'traffic_data.json')
-        _xai_n, _xai_w, _xai_e, _xai_s = 27.2, 39.1, 25.8, 7.9
         if os.path.exists(_traffic_path):
-            try:
-                with open(_traffic_path, 'r') as _tf:
-                    _tdata = json.load(_tf)
-                _tot_v = len(_tdata) + 1e-5
-                _xai_w = round((sum(1 for _v in _tdata if _v.get('origin','').lower()=='west') / _tot_v) * 100, 1)
-                _xai_n = round((sum(1 for _v in _tdata if _v.get('origin','').lower()=='north') / _tot_v) * 100, 1)
-                _xai_e = round((sum(1 for _v in _tdata if _v.get('origin','').lower()=='east') / _tot_v) * 100, 1)
-                _xai_s = round((sum(1 for _v in _tdata if _v.get('origin','').lower()=='south') / _tot_v) * 100, 1)
-            except Exception:
-                pass
-                
-        with col_x1:
-            st.markdown("**Real-Time Decision Attribution (West-North Green)**")
-            df_xai = pd.DataFrame({
-                'Feature': ['West Queue (Current)', 'North Queue (Current)', 'Predicted East (30s)', 'Predicted South (30s)'],
-                'Importance Weight (%)': [_xai_w, _xai_n, _xai_e, _xai_s]
-            })
-            chart_xai = alt.Chart(df_xai).mark_bar(color='#0EA5E9').encode(
-                x=alt.X('Importance Weight (%):Q', title='Feature Attribution (%)'),
-                y=alt.Y('Feature:N', sort='-x', title='')
-            ).properties(height=220)
-            st.altair_chart(chart_xai, use_container_width=True)
-            
-        with col_x2:
-            st.markdown("**Agent Reasoning Engine Output**")
-            st.success("🟢 **Action Executed**: Phase 1 (West-North Green)")
-            st.write(f"💡 **Reasoning**: Activated 'West-North Green' because West Approach accounts for **{_xai_w}%** of active demand, with an incoming **{_xai_e}% surge** predicted on East Approach in the next 30 seconds.")
+            with open(_traffic_path, 'r') as _tf:
+                _tdata = json.load(_tf)
+            _counts = pd.Series([_v.get('origin', 'unknown').title() for _v in _tdata]).value_counts()
+            df_demand = pd.DataFrame({'Approach': _counts.index,
+                                      'Share (%)': (_counts.values / _counts.sum() * 100).round(1)})
+            chart_demand = alt.Chart(df_demand).mark_bar(color='#0EA5E9').encode(
+                x=alt.X('Share (%):Q'), y=alt.Y('Approach:N', sort='-x', title='')
+            ).properties(height=200)
+            st.altair_chart(chart_demand, use_container_width=True)
+
+        _pm = os.path.join(RESULTS_DIR, 'predictor_metrics.json')
+        if os.path.exists(_pm):
+            with open(_pm) as _f:
+                _p = json.load(_f)
+            st.subheader("Queue Predictor Validation")
+            c1, c2 = st.columns(2)
+            c1.metric("LSTM val MAE (veh)", f"{_p['lstm_val_mae']:.2f}")
+            c2.metric("Persistence val MAE (veh)", f"{_p['persistence_val_mae']:.2f}")
     else:
         st.info("System logs not found. AI Controller requires active training telemetry.")
 
@@ -395,8 +382,9 @@ with tab4:
             st.bar_chart(df_eval.set_index('Strategy')['Total Delay (veh-s)'], color="#1E3A8A")
             
         with col2:
-            st.subheader("Fidelity Conservation (RMSE)")
-            st.bar_chart(df_eval.set_index('Strategy')['Spatial RMSE (Fidelity)'], color="#0EA5E9")
+            st.subheader("Path Deviation (normalized)")
+            _fcol = 'Path Deviation (norm)' if 'Path Deviation (norm)' in df_eval.columns else 'Spatial RMSE (Fidelity)'
+            st.bar_chart(df_eval.set_index('Strategy')[_fcol], color="#0EA5E9")
             
         st.divider()
         st.markdown("### Environmental & Safety Assessment")
@@ -410,8 +398,9 @@ with tab4:
                 
         with col4:
             st.subheader("Surrogate Safety Conflicts")
-            if 'Safety Conflicts' in df_eval.columns:
-                st.bar_chart(df_eval.set_index('Strategy')['Safety Conflicts'], color="#F59E0B")
+            _scols = [c for c in ['Hard Braking (veh-s)', 'TTC < 1.5 s (veh-s)', 'Safety Conflicts'] if c in df_eval.columns]
+            if _scols:
+                st.bar_chart(df_eval.set_index('Strategy')[_scols])
             else:
                 st.info("Safety data missing.")
             
@@ -421,7 +410,7 @@ with tab4:
 # --- TAB 5: Sensitivity Analysis ---
 with tab5:
     st.header("Parameter Sensitivity Analysis")
-    st.markdown("Analyzes the Pareto frontier between traffic throughput (Delay) and simulation realism (Fidelity).")
+    st.markdown("Effect of the fidelity weight on delay and path deviation. Check the std columns before reading a trend.")
     
     ab_csv = os.path.join(RESULTS_DIR, 'ablation_metrics.csv')
     if os.path.exists(ab_csv):
@@ -431,7 +420,8 @@ with tab5:
         st.subheader("Pareto Tradeoff Curve")
         st.markdown("*Analysis of varying the fidelity penalty weight coefficient.*")
         
-        st.line_chart(df_ab.set_index('w_fidelity')[['Total Delay (veh-s)', 'Spatial RMSE (Fidelity)']], height=400)
+        _acol = 'Path Deviation (norm)' if 'Path Deviation (norm)' in df_ab.columns else 'Spatial RMSE (Fidelity)'
+        st.line_chart(df_ab.set_index('w_fidelity')[['Total Delay (veh-s)', _acol]], height=400)
     else:
         st.info("Sensitivity data unavailable.")
 

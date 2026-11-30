@@ -1,8 +1,10 @@
 # rl_config.yaml
-# Hyperparameters for Stable-Baselines3 PPO Agent
+# Hyperparameters for the PPO agents. Both agents (Digital-Twin and
+# Delay-Only) are trained with the SAME agent settings so the comparison is fair.
 
 agent:
   algorithm: "PPO"
+  total_timesteps: 300000
   learning_rate: 0.0003
   n_steps: 2048
   batch_size: 64
@@ -11,15 +13,39 @@ agent:
   gae_lambda: 0.95
   clip_range: 0.2
   ent_coef: 0.01
+  net_arch: [64, 64]
+  seed: 0
+  eval_freq: 5000       # timesteps between evaluations on a separate env
+  eval_episodes: 5
 
 environment:
-  max_steps: 60      # Matches the 60s baseline video window
-  action_step: 5.0   # Agent chooses a phase every 5 seconds
-  w_delay: 1.0       # Weight for minimizing queue length
-  w_fidelity: 5.0    # Weight for minimizing spatial RMSE (the paper's novelty)
+  max_steps: 60         # simulated seconds per episode (the 60 s video window)
+  action_step: 5.0      # agent chooses a phase every 5 s
+  yellow_time: 3.0      # yellow interval when the phase changes
+  w_delay: 1.0          # weight on delay (vehicle-seconds)
+  w_fidelity: 5.0       # weight on path deviation from real video trajectories
 
 environment_baseline:
   max_steps: 60
   action_step: 5.0
+  yellow_time: 3.0
   w_delay: 1.0
-  w_fidelity: 0.0    # Standard RL agent: zero penalty for fidelity divergence
+  w_fidelity: 0.0       # Delay-Only agent: no fidelity term
+
+predictor:
+  enabled: true         # requires models/queue_predictor.pt (train_predictor.py)
+  weights: models/queue_predictor.pt
+  history_ticks: 10     # 10 s of queue history
+  horizon_ticks: 30     # predict 30 s ahead
+  hidden: 32
+  train_episodes: 200
+  epochs: 60
+  seed: 0
+
+evaluation:
+  episodes: 10          # independent SUMO seeds per strategy
+  seed: 1234            # different from the training seed
+
+ablation:
+  weights: [0.0, 1.0, 5.0, 10.0, 20.0]
+  train_timesteps: 50000

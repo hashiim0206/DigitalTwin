@@ -1,156 +1,114 @@
 """
 evaluate.py
-Evaluates and compares the three control strategies:
-1. Fixed-Time (Default SUMO)
-2. Standard Delay-Only RL Agent
-3. Digital-Twin-in-the-Loop RL Agent (Delay + Fidelity)
+Compares three control strategies on the same set of SUMO seeds:
+1. Fixed-Time      SUMO's signal program from configs/version.net.xml
+2. Delay-Only RL   PPO trained with w_fidelity = 0
+3. Digital-Twin RL PPO trained with delay + fidelity reward
+
+Every strategy is evaluated on the SAME seeds. Results are reported as
+mean and standard deviation across episodes.
+
+Usage: python src/control/evaluate.py [--fast]
 """
 
 import os
 import sys
-import yaml
-import json
-import pandas as pd
+
 import numpy as np
+import pandas as pd
+import yaml
 from stable_baselines3 import PPO
 
-# Import our custom environment
-from env import SumoDTEnv
+from env import SumoDTEnv, base_dir
 
-def evaluate_agent(env, model, num_episodes=3):
-    """Evaluates an agent (or None for fixed-time) and returns average metrics."""
-    avg_delay = 0.0
-    avg_fidelity = 0.0
-    avg_throughput = 0.0
-    avg_emissions = 0.0
-    avg_safety_conflicts = 0.0
-    
-    for ep in range(num_episodes):
-        obs, _ = env.reset()
-        done = False
-        
-        ep_delay = 0.0
-        ep_fidelity = 0.0
-        ep_emissions = 0.0
-        ep_safety_conflicts = 0
-        
-        while not done:
-            if model is None:
-                # Fixed time: cycle through 0, 1, 2, 3 every step
-                action = int((env.curr_time // env.action_step) % 4)
-            else:
-                obs_input = obs
-                if hasattr(model, "observation_space") and model.observation_space.shape[0] == 4 and len(obs) == 8:
-                    obs_input = obs[:4]
-                action, _states = model.predict(obs_input, deterministic=True)
-                
-            obs, reward, terminated, truncated, _ = env.step(int(action))
-            
-            # Since reward = -(w_delay * delay) - (w_fidelity * penalty)
-            # We can recompute raw delay and penalty directly.
-            # We already have queue length in obs!
-            ep_delay += np.sum(obs)
-            # Fidelity is computed in step, we can grab it from a custom env method
-            ep_fidelity += env._compute_fidelity_penalty()
-            
-            import traci
-            active_vehicles = traci.vehicle.getIDList()
-            for v in active_vehicles:
-                # 1. Emissions (sampled per action step)
-                ep_emissions += traci.vehicle.getCO2Emission(v)
-                
-                # 2. Safety (Hard Braking)
-                if traci.vehicle.getAcceleration(v) < -4.5:
-                    ep_safety_conflicts += 1
-                    
-                # 3. Safety (Dangerous TTC)
-                leader_info = traci.vehicle.getLeader(v, 100.0)
-                if leader_info is not None:
-                    l_id, dist = leader_info
-                    v_speed = traci.vehicle.getSpeed(v)
-                    l_speed = traci.vehicle.getSpeed(l_id)
-                    if v_speed > l_speed and (v_speed - l_speed) > 0.1:
-                        ttc = dist / (v_speed - l_speed)
-                        if ttc < 1.5:
-                            ep_safety_conflicts += 1
-            
-            done = terminated or truncated
-            
-        import traci
-        active_veh = len(traci.vehicle.getIDList())
-        total_veh = env.total_data
-        throughput = total_veh - active_veh # Approximate completed
-        
-        avg_delay += ep_delay
-        avg_fidelity += ep_fidelity
-        avg_throughput += throughput
-        avg_emissions += ep_emissions
-        avg_safety_conflicts += ep_safety_conflicts
-        
-    return {
-        "Total Delay (veh-s)": avg_delay / num_episodes,
-        "Spatial RMSE (Fidelity)": avg_fidelity / num_episodes,
-        "Throughput (veh)": avg_throughput / num_episodes,
-        "CO2 Emissions (g)": (avg_emissions / num_episodes) / 1000.0,
-        "Safety Conflicts": avg_safety_conflicts / num_episodes
-    }
+METRICS = {
+    "Total Delay (veh-s)": "delay",
+    "Path Deviation (norm)": "fidelity",
+    "Throughput (veh)": "arrived",
+    "CO2 Emissions (g)": "co2_g",
+    "Hard Braking (veh-s)": "hard_brakes",
+    "TTC < 1.5 s (veh-s)": "ttc_conflicts",
+}
+
+
+def run_episode(env, model, seed):
+    obs, _ = env.reset(seed=seed)
+    totals = {k: 0.0 for k in METRICS.values()}
+    ticks, done = 0, False
+    while not done:
+        action = 0 if model is None else int(model.predict(obs, deterministic=True)[0])
+        obs, _, done, _, info = env.step(action)
+        for k in totals:
+            totals[k] += info[k]
+        ticks += info['ticks']
+    totals['fidelity'] /= max(ticks, 1)  # mean per tick
+    return totals
+
+
+def evaluate_agent(env, model, seeds):
+    if model is not None and model.observation_space.shape != env.observation_space.shape:
+        raise ValueError(
+            f"Model expects observation shape {model.observation_space.shape} but the "
+            f"environment gives {env.observation_space.shape}. Retrain the model with "
+            "the current environment."
+        )
+    eps = [run_episode(env, model, s) for s in seeds]
+    out = {}
+    for name, key in METRICS.items():
+        vals = np.array([e[key] for e in eps], dtype=float)
+        out[name] = vals.mean()
+        out[name + " std"] = vals.std(ddof=1) if len(vals) > 1 else 0.0
+    return out
+
+
+def load_model(*paths):
+    for p in paths:
+        if os.path.exists(p):
+            print(f"  loading {os.path.relpath(p, base_dir)}")
+            return PPO.load(p)
+    return None
+
 
 def main():
-    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    config_path = os.path.join(base_dir, 'experiments', 'rl_config.yaml')
-    
-    print("--- Evaluating Control Strategies ---")
-    
-    # 1. Setup Environment (We use the baseline config for evaluation so we can measure raw metrics)
-    env = SumoDTEnv(config_path)
-    
+    fast = '--fast' in sys.argv
+    cfg_name = 'rl_config_fast.yaml' if fast else 'rl_config.yaml'
+    config_path = os.path.join(base_dir, 'experiments', cfg_name)
+    with open(config_path) as f:
+        ev = yaml.safe_load(f).get('evaluation', {})
+    rng = np.random.default_rng(ev.get('seed', 1234))
+    seeds = [int(s) for s in rng.integers(0, 2**31 - 1, size=ev.get('episodes', 10))]
+
+    sfx = '_fast' if fast else ''
+    logs = os.path.join(base_dir, 'outputs')
+    strategies = [
+        ("Fixed-Time", None, False),
+        ("Delay-Only RL", load_model(os.path.join(logs, f'rl_logs_baseline{sfx}', 'best_model.zip'),
+                                     os.path.join(logs, f'rl_logs_baseline{sfx}', 'final_ppo_model.zip')), True),
+        ("Digital-Twin RL", load_model(os.path.join(logs, f'rl_logs{sfx}', 'best_model.zip'),
+                                       os.path.join(logs, f'rl_logs{sfx}', 'final_ppo_model.zip')), True),
+    ]
+
     results = []
-    
-    # 1. Fixed-Time Strategy
-    print("Evaluating Fixed-Time Controller...")
-    ft_metrics = evaluate_agent(env, None)
-    ft_metrics["Strategy"] = "Fixed-Time"
-    results.append(ft_metrics)
-    
-    # 2. Standard RL Agent
-    print("Evaluating Standard Delay-Only Agent...")
-    baseline_model_path = os.path.join(base_dir, 'outputs', 'rl_logs_baseline', 'final_ppo_model.zip')
-    if os.path.exists(baseline_model_path):
-        baseline_model = PPO.load(baseline_model_path)
-        bl_metrics = evaluate_agent(env, baseline_model)
-        bl_metrics["Strategy"] = "Delay-Only RL"
-        results.append(bl_metrics)
-    else:
-        print("Standard RL model not found.")
-        
-    # 3. Digital-Twin RL Agent (Prefers best_model.zip trained today)
-    print("Evaluating Digital-Twin RL Agent...")
-    dt_model_path = os.path.join(base_dir, 'outputs', 'rl_logs', 'best_model.zip')
-    if not os.path.exists(dt_model_path):
-        dt_model_path = os.path.join(base_dir, 'outputs', 'rl_logs', 'final_ppo_model.zip')
-        
-    if os.path.exists(dt_model_path):
-        dt_model = PPO.load(dt_model_path)
-        dt_metrics = evaluate_agent(env, dt_model)
-        dt_metrics["Strategy"] = "Digital-Twin RL"
-        results.append(dt_metrics)
-    else:
-        print("Digital-Twin RL model not found.")
-        
-    env.close()
-    
-    # Save Results
+    for name, model, controlled in strategies:
+        if controlled and model is None:
+            print(f"{name}: model not found, skipping.")
+            continue
+        print(f"Evaluating {name} on {len(seeds)} seeds...")
+        env = SumoDTEnv(config_path, control_signals=controlled, collect_metrics=True)
+        row = evaluate_agent(env, model, seeds)
+        env.close()
+        row["Strategy"] = name
+        results.append(row)
+
     df = pd.DataFrame(results)
-    # Reorder columns
-    df = df[["Strategy", "Total Delay (veh-s)", "Spatial RMSE (Fidelity)", "Throughput (veh)", "CO2 Emissions (g)", "Safety Conflicts"]]
-    
-    results_dir = os.path.join(base_dir, 'results')
-    os.makedirs(results_dir, exist_ok=True)
-    out_csv = os.path.join(results_dir, 'evaluation_metrics.csv')
+    df = df[["Strategy"] + [c for c in df.columns if c != "Strategy"]]
+    os.makedirs(os.path.join(base_dir, 'results'), exist_ok=True)
+    out_csv = os.path.join(base_dir, 'results', 'evaluation_metrics.csv')
     df.to_csv(out_csv, index=False)
-    
-    print(f"\nEvaluation Complete! Results saved to {out_csv}")
-    print(df.to_string(index=False))
+    print(f"\nSaved {out_csv}")
+    with pd.option_context('display.float_format', '{:.3f}'.format, 'display.width', 200):
+        print(df.to_string(index=False))
+
 
 if __name__ == "__main__":
     main()

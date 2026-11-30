@@ -1,8 +1,9 @@
 # rl_config_fast.yaml
-# Hyperparameters for 2-Hour Fast RL Training (300,000 timesteps)
+# Shorter run for limited compute. Same structure as rl_config.yaml.
 
 agent:
   algorithm: "PPO"
+  total_timesteps: 100000
   learning_rate: 0.0003
   n_steps: 512
   batch_size: 32
@@ -11,15 +12,39 @@ agent:
   gae_lambda: 0.95
   clip_range: 0.2
   ent_coef: 0.01
+  net_arch: [128, 128]
+  seed: 0
+  eval_freq: 2000
+  eval_episodes: 3
 
 environment:
-  max_steps: 60      # Matches the 60s video window
-  action_step: 5.0   # Agent chooses phase every 5 seconds
-  w_delay: 1.0       # Delay weight
-  w_fidelity: 5.0    # Fidelity penalty weight
+  max_steps: 60
+  action_step: 5.0
+  yellow_time: 3.0
+  w_delay: 1.0
+  w_fidelity: 5.0
 
 environment_baseline:
   max_steps: 60
   action_step: 5.0
+  yellow_time: 3.0
   w_delay: 1.0
-  w_fidelity: 0.0    # Baseline unconstrained RL
+  w_fidelity: 0.0
+
+predictor:
+  enabled: true
+  weights: models/queue_predictor.pt
+  history_ticks: 10
+  horizon_ticks: 30
+  hidden: 32
+  train_episodes: 200
+  epochs: 60
+  seed: 0
+
+evaluation:
+  episodes: 10
+  seed: 1234
+
+ablation:
+  weights: [0.0, 1.0, 5.0, 10.0, 20.0]
+  train_timesteps: 20000

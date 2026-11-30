@@ -6,7 +6,7 @@
 [![Optuna](https://img.shields.io/badge/optimization-Optuna_Bayesian-blue.svg)](https://optuna.org/)
 [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://digitaltwinai.streamlit.app/)
 
-An advanced **Digital-Twin-in-the-Loop** Reinforcement Learning (RL) traffic signal controller. The system extracts real-world vehicle trajectories from overhead drone video, calibrates microscopic car-following physics via Optuna Bayesian Optimization, and trains a proactive Proximal Policy Optimization (PPO) agent enhanced by a PyTorch LSTM Traffic Flow Predictor and constrained by a spatial fidelity penalty.
+A **Digital-Twin-in-the-Loop** reinforcement learning (RL) traffic signal controller. The system extracts vehicle trajectories from overhead video with YOLOv8, calibrates SUMO car-following parameters with Optuna, and trains a PPO agent whose reward combines traffic delay with a penalty for deviating from the real video paths. An LSTM queue predictor, trained on simulated queue data, adds a 30-second queue forecast to the agent's observation.
 
 > 🌐 **Live Demo Reference**: An online instance of the dashboard is available for reference at [https://digitaltwinai.streamlit.app/](https://digitaltwinai.streamlit.app/). For local execution and training, follow the step-by-step instructions below.
 
@@ -48,8 +48,14 @@ pip install -r requirements.txt
 
 Run the system components locally in the exact sequential order below:
 
+### Step 0: Vision Pipeline (only if you change the input video)
+Runs YOLOv8 detection with Ultralytics' built-in tracker (ByteTrack) and a 4-state Kalman filter, then writes `outputs/traffic_data.json`:
+```bash
+python src/traffic_master.py
+```
+
 ### Step 1: System Trajectory Validation
-Validates vision-extracted vehicle counts against ground-truth departure data:
+Compares the total vehicle count and turning movements from the video pipeline against the manual counts in `data/gg.csv`. Note: "Volume Accuracy" is a ratio of total vehicle counts. It does not measure position, speed, or lane accuracy.
 ```bash
 python src/comprehensive_comparison.py
 ```
@@ -60,26 +66,32 @@ Calibrates Krauss driver model parameters (`tau`, `accel`, `decel`, `minGap`, `s
 python src/calibration/optimizer.py
 ```
 
-### Step 3: AI Controller Training (PPO + PyTorch LSTM Predictor)
-* **Fast Prototyping Run (~2 Hours / 300K timesteps)**:
-  ```bash
-  python src/control/train_fast.py
-  ```
-* **Full Convergence Run (2,000,000 timesteps)**:
-  ```bash
-  python src/control/train.py
-  ```
+### Step 3a: Train the LSTM Queue Predictor
+Collects queue data from SUMO, trains the LSTM, and compares it against a persistence baseline. Writes `models/queue_predictor.pt` and `results/predictor_metrics.json`:
+```bash
+python src/control/train_predictor.py
+```
+Set `predictor.enabled: false` in the config to run without it.
+
+### Step 3b: Train Both RL Agents (same budget and settings)
+```bash
+python src/control/train.py            # Digital-Twin agent (delay + fidelity)
+python src/control/train_baseline.py   # Delay-Only agent (w_fidelity = 0)
+```
+Add `--fast` to either command to use `experiments/rl_config_fast.yaml` (100K timesteps, about 1 to 1.5 hours each on a laptop CPU). The full config is 300K timesteps (about 3 to 4 hours each).
 
 ### Step 4: Control Strategy Evaluation & Benchmarking
-Evaluates legacy Fixed-Time, standard Delay-Only RL, and Digital-Twin RL in SUMO, generating `results/evaluation_metrics.csv`:
+Evaluates three strategies on the same 10 SUMO seeds and reports mean and standard deviation in `results/evaluation_metrics.csv`:
+* **Fixed-Time**: the signal program stored in `configs/version.net.xml`
+* **Delay-Only RL** and **Digital-Twin RL**: the trained PPO agents
 ```bash
-python src/control/evaluate.py
+python src/control/evaluate.py          # add --fast if you trained with --fast
 ```
 
 ### Step 5: Parameter Sensitivity Analysis (Pareto Ablation Sweep)
-Runs Pareto tradeoff sweep across fidelity penalty weights ($w_{\text{fidelity}} \in [0.0, 1.0, 5.0, 10.0, 20.0]$):
+Trains one agent per fidelity weight ($w_{\text{fidelity}} \in [0, 1, 5, 10, 20]$) with the same budget and evaluates each on the same seeds:
 ```bash
-python src/control/ablation.py
+python src/control/ablation.py          # add --fast for a shorter sweep
 ```
 
 ### Step 6: Launch Local Command Center Dashboard
@@ -100,7 +112,7 @@ Open **`http://localhost:8501`** in your browser to view your local results.
                                               |
                                               v
                                +-----------------------------+
-                               | Vision Pipeline (YOLO+SORT) |
+                               | Vision (YOLOv8 + ByteTrack)|
                                +-----------------------------+
                                               |
                                               v
@@ -111,8 +123,8 @@ Open **`http://localhost:8501`** in your browser to view your local results.
                                               |
                                               v
                                +-----------------------------+
-                               | PyTorch LSTM Queue Predictor|
-                               | (30s Arrival Forecasting)   |
+                               | LSTM Queue Predictor        |
+                               | (30 s queue forecast)       |
                                +-----------------------------+
                                               |
                                               v
@@ -122,7 +134,7 @@ Open **`http://localhost:8501`** in your browser to view your local results.
                                +-----------------------------+
                                               |
                                               v
-                 Reward = -[w_delay * Delay] - [w_fidelity * Spatial_RMSE]
+                 Reward = -[w_delay * Delay] - [w_fidelity * Path_Deviation]
                                               |
                                               v
                                +-----------------------------+
@@ -135,11 +147,21 @@ Open **`http://localhost:8501`** in your browser to view your local results.
 
 ## 📊 Benchmarking Results
 
-| Strategy | Total Delay (veh-s) | Spatial RMSE (Fidelity) | Throughput (veh) | CO2 Emissions (g) | Safety Conflicts |
-|---|---|---|---|---|---|
-| **Fixed-Time** | 262.2 | **3.968** | **218.0** | **1,086.6** | 23.7 |
-| **Delay-Only RL** | 247.2 | 4.047 | 217.0 | 1,146.5 | 21.7 |
-| 🏆 **Digital-Twin RL (Ours)** | **226.7** (-13.5%) | 4.048 | 214.7 | 1,153.9 | **22.0** |
+**Status: results need to be regenerated.** The numbers previously shown here came from an earlier version of the code that had several problems, fixed in this version:
+
+* The LSTM predictor was never trained, so half of the agent's observation was random output.
+* The delay metric added those random predictions to the real queue counts.
+* The Delay-Only agent was trained for only 1,500 timesteps, far less than the Digital-Twin agent.
+* The fixed-time baseline switched phase every 5 seconds with no yellow interval.
+* Training and evaluation shared one SUMO connection, and episodes were not seeded.
+
+Run Steps 3a to 5 and the new tables will be written to `results/`.
+
+### Current Limitations
+* **Fidelity term.** Video pixels and SUMO meters are mapped to a shared frame with a bounding-box fit, not a calibrated homography. The term measures path shape (nearest point on the real path), not timing. In early tests it changes very little between control strategies.
+* **Short episodes.** Each episode is the 60-second video window (12 decisions), so results are sensitive to noise. That is why evaluation uses 10 seeds and reports standard deviation.
+* **Calibration.** Optuna improved median normalized RMSE from 0.704 to 0.675 (about 4%). The optimized run evaluated 100 vehicles versus 118 for the baseline, so the two numbers are not on the same set of vehicles. Trajectories are normalized per vehicle, which hides scale errors, and lane agreement is not measured (it is reported as 100% by construction).
+* **Single intersection and single video.** Results may not generalize to other sites or conditions.
 
 ---
 
@@ -156,13 +178,14 @@ DigitalTwin/
 │   └── version.net.xml                 # Calibrated 4-way intersection SUMO network
 ├── data/
 │   ├── gg.csv                          # Manual ground-truth departure counts
-│   └── input.mp4                       # Source overhead drone video
+│   └── input.mp4                       # Source overhead video (from YouTube)
 ├── experiments/
 │   ├── calibration_bayesopt.yaml       # Optuna parameter bounds & settings
 │   ├── rl_config.yaml                  # Full RL training hyperparameters
 │   └── rl_config_fast.yaml             # Fast RL training hyperparameters
 ├── models/
-│   └── yolov8n.pt                      # YOLOv8 vehicle detection model weights
+│   ├── yolov8n.pt                      # YOLOv8 vehicle detection model weights
+│   └── queue_predictor.pt              # Trained LSTM queue predictor
 ├── outputs/
 │   ├── best_params.json                # Calibrated Krauss car-following parameters
 │   ├── calibrated.rou.xml              # Route file generated with calibrated physics
@@ -185,6 +208,11 @@ DigitalTwin/
 │   └── optimized_metrics_summary.csv   # Calibrated optimization summary
 ├── src/
 │   ├── app.py                          # Streamlit command center dashboard
+│   ├── traffic_master.py               # Vision pipeline (YOLOv8 + ByteTrack + Kalman)
+│   ├── traci_runner.py                 # Runs SUMO replays through TraCI
+│   ├── trajectory_analyzer.py          # Video vs SUMO trajectory comparison
+│   ├── extract_sumo_state.py           # Exports SUMO state to JSON
+│   ├── dashboard_generator.py          # Static figure generation
 │   ├── comprehensive_comparison.py     # Vision vs GT volume/turn validator
 │   ├── calibration/                    # Module 2: Physics Calibration
 │   │   ├── evaluate_baseline.py
@@ -195,12 +223,15 @@ DigitalTwin/
 │   │   ├── optimizer.py                # Main Optuna optimization runner
 │   │   └── report.py
 │   ├── control/                        # Module 3 & 4: RL Control & Evaluation
-│   │   ├── ablation.py                 # Sensitivity Pareto sweep script
-│   │   ├── env.py                      # SumoDTEnv Gym environment (8-feature + LSTM + XAI)
-│   │   ├── evaluate.py                 # Master strategy evaluation script
-│   │   ├── train.py                    # Full PPO RL training script
-│   │   ├── train_baseline.py           # Unconstrained RL training script
-│   │   └── train_fast.py               # Fast PPO RL training script
+│   │   ├── ablation.py                 # Fidelity-weight sweep (mean and std)
+│   │   ├── env.py                      # SumoDTEnv Gymnasium environment
+│   │   ├── evaluate.py                 # Multi-seed strategy evaluation
+│   │   ├── predictor.py                # LSTM queue predictor
+│   │   ├── train_predictor.py          # Trains and validates the predictor
+│   │   ├── trainer.py                  # Shared PPO training routine
+│   │   ├── train.py                    # Digital-Twin agent training
+│   │   ├── train_baseline.py           # Delay-Only agent training
+│   │   └── train_fast.py               # Same as train.py --fast
 │   └── experiments/                    # Multi-Scenario Experiments
 │       ├── generate_scenario_sumo_files.py
 │       ├── run_split_study.py
