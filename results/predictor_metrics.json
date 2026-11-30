@@ -3,7 +3,7 @@
   "horizon_ticks": 30,
   "train_samples": 3360,
   "val_samples": 840,
-  "lstm_val_mae": 1.81,
-  "persistence_val_mae": 4.3446,
+  "lstm_val_mae": 1.6023,
+  "persistence_val_mae": 6.6857,
   "beats_persistence": true
 }

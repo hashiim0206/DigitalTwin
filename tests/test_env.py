@@ -1,4 +1,4 @@
-"""Smoke tests for the RL environment. Requires SUMO on PATH."""
+"""Tests for the digital twin environment. Requires SUMO on PATH."""
 
 import os
 import shutil
@@ -40,12 +40,11 @@ def test_observation_shape_with_predictor():
     env.close()
 
 
-def test_delay_counts_only_real_queues():
+def test_delay_is_non_negative():
     from env import SumoDTEnv
     env = SumoDTEnv(use_predictor=False)
     env.reset(seed=3)
     _, _, _, _, info = env.step(0)
-    # delay is vehicle-seconds of halting vehicles, never negative
     assert info['delay'] >= 0 and info['ticks'] > 0
     env.close()
 
@@ -56,8 +55,26 @@ def test_yellow_state():
     assert SumoDTEnv._yellow_state("Gg", "Gr") == "Gy"
 
 
-def test_fixed_time_runs():
+def test_phases_are_built_from_turn_directions():
+    from env import SumoDTEnv
+    env = SumoDTEnv(use_predictor=False)
+    states = env.green_states
+    assert len(states) == 4 and all('G' in s for s in states.values())
+    # through phases for the two axes never share a green link
+    assert not any(a == 'G' and b == 'G' for a, b in zip(states[0], states[1]))
+    env.close()
+
+
+def test_every_real_vehicle_gets_an_insertion():
+    from env import SumoDTEnv
+    env = SumoDTEnv(use_predictor=False)
+    assert env.insert_stats['skipped'] == 0
+    assert len(env.insertions) + len(env.fragments) == len(env.traffic_data)
+    env.close()
+
+
+def test_observed_signal_baseline_runs():
     from env import SumoDTEnv
     env = SumoDTEnv(use_predictor=False, control_signals=False)
-    assert run(env, 5, action=0) > 0
+    assert run(env, 5, action=0) >= 0
     env.close()

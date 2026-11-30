@@ -1,7 +1,8 @@
 """
 evaluate.py
 Compares three control strategies on the same set of SUMO seeds:
-1. Fixed-Time      SUMO's signal program from configs/version.net.xml
+1. Observed Signal the real signal timing estimated from the video
+                   (configs/observed_signal.yaml), run as a fixed-time plan
 2. Delay-Only RL   PPO trained with w_fidelity = 0
 3. Digital-Twin RL PPO trained with delay + fidelity reward
 
@@ -23,7 +24,8 @@ from env import SumoDTEnv, base_dir
 
 METRICS = {
     "Total Delay (veh-s)": "delay",
-    "Path Deviation (norm)": "fidelity",
+    "Position Error (m)": "fidelity",
+    "Path Deviation (m)": "path_dev",
     "Throughput (veh)": "arrived",
     "CO2 Emissions (g)": "co2_g",
     "Hard Braking (veh-s)": "hard_brakes",
@@ -42,6 +44,7 @@ def run_episode(env, model, seed):
             totals[k] += info[k]
         ticks += info['ticks']
     totals['fidelity'] /= max(ticks, 1)  # mean per tick
+    totals['path_dev'] /= max(ticks, 1)
     return totals
 
 
@@ -81,7 +84,7 @@ def main():
     sfx = '_fast' if fast else ''
     logs = os.path.join(base_dir, 'outputs')
     strategies = [
-        ("Fixed-Time", None, False),
+        ("Observed Signal (fixed-time)", None, False),
         ("Delay-Only RL", load_model(os.path.join(logs, f'rl_logs_baseline{sfx}', 'best_model.zip'),
                                      os.path.join(logs, f'rl_logs_baseline{sfx}', 'final_ppo_model.zip')), True),
         ("Digital-Twin RL", load_model(os.path.join(logs, f'rl_logs{sfx}', 'best_model.zip'),

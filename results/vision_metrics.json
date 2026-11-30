@@ -1,0 +1,12 @@
+{
+  "frames_processed": 1685,
+  "mean_tracked_per_frame": 16.7,
+  "raw_tracks": 526,
+  "fragments_joined": 61,
+  "dropped_short": 73,
+  "dropped_no_od": 18,
+  "vehicles": 255,
+  "standing_vehicles": 44,
+  "track_seconds_median": 2.07,
+  "track_seconds_p90": 8.17
+}

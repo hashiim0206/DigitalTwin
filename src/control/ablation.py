@@ -29,7 +29,7 @@ def main():
     seeds = [int(s) for s in rng.integers(0, 2**31 - 1, size=ev.get('episodes', 10))]
 
     rows = []
-    for w in ab.get('weights', [0.0, 1.0, 5.0, 10.0, 20.0]):
+    for w in ab.get("weights", [0.0, 0.25, 0.5, 1.0, 2.0]):
         print(f"\n=== w_fidelity = {w} ===")
         model = train_agent(config_path, 'environment', f'ablation/w_{w}',
                             total_timesteps=ab.get('train_timesteps', 50000), w_fidelity=w, verbose=0)
@@ -40,8 +40,9 @@ def main():
             "w_fidelity": w,
             "Total Delay (veh-s)": m["Total Delay (veh-s)"],
             "Total Delay std": m["Total Delay (veh-s) std"],
-            "Path Deviation (norm)": m["Path Deviation (norm)"],
-            "Path Deviation std": m["Path Deviation (norm) std"],
+            "Position Error (m)": m["Position Error (m)"],
+            "Position Error std": m["Position Error (m) std"],
+            "Path Deviation (m)": m["Path Deviation (m)"],
         })
 
     df = pd.DataFrame(rows)

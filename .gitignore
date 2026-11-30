@@ -39,3 +39,6 @@ outputs/dashboard/
 # TensorBoard event files (binary, not useful on GitHub)
 outputs/rl_logs/PPO_*/
 outputs/rl_logs_baseline/PPO_*/
+
+# Demo video (large, regenerate with src/render_demo.py)
+outputs/demo.mp4

@@ -206,18 +206,26 @@ with tab1:
     temporal_rmse = np.sqrt(((gt_temp - ai_temp) ** 2).mean())
     ai_vol_acc = (min(len(gt_data), len(video_data)) / max(len(gt_data), len(video_data))) * 100
     
-    col_a, col_b, col_c, col_d, col_e, col_f = st.columns(6)
-    col_a.metric("AI Volume Detection", f"{ai_vol_acc:.1f}%", f"{len(video_data)} AI vs {len(gt_data)} GT")
-    col_b.metric("AI Temporal RMSE", f"{temporal_rmse:.3f}", "AI vs Drone Video")
-    col_c.metric("Straight Turns", "86.7%", "AI vs Video")
-    col_d.metric("Left Turns", "94.8%", "AI vs Video")
-    col_e.metric("Right Turns", "76.1%", "AI vs Video")
-    col_f.metric("Overall Turn Accuracy", "85.9%", "AI vs Video")
+    gt_c, _ = analyze_turns(gt_data)
+    ai_c, _ = analyze_turns(video_data)
+    def _match(a, b):
+        return (min(a, b) / max(a, b) * 100) if max(a, b) > 0 else 100.0
+    _turn_match = {k: _match(gt_c[k], ai_c[k]) for k in ('straight', 'left', 'right')}
+    _overall = _match(sum(gt_c.values()), sum(ai_c.values()))
+
+    col_a, col_b, col_c, col_d, col_e = st.columns(5)
+    col_a.metric("Vehicle Count Match", f"{ai_vol_acc:.1f}%", f"{len(video_data)} video vs {len(gt_data)} manual")
+    col_b.metric("Count per Second RMSE", f"{temporal_rmse:.2f}", "video vs manual")
+    col_c.metric("Straight Count Match", f"{_turn_match['straight']:.0f}%", f"{ai_c['straight']} vs {gt_c['straight']}")
+    col_d.metric("Left Count Match", f"{_turn_match['left']:.0f}%", f"{ai_c['left']} vs {gt_c['left']}")
+    col_e.metric("Right Count Match", f"{_turn_match['right']:.0f}%", f"{ai_c['right']} vs {gt_c['right']}")
+    st.caption("Count match compares totals from the video pipeline with the manual counts in data/gg.csv. "
+               "It does not measure per-vehicle position or lane accuracy.")
     
     st.divider()
     
     # --- Native Turn Type Accuracy ---
-    st.subheader("Turn Type Accuracy Verification")
+    st.subheader("Turn Counts: Video Pipeline vs Manual Count")
     gt_counts, _ = analyze_turns(gt_data)
     ai_counts, _ = analyze_turns(video_data)
     sumo_counts, _ = analyze_turns(sumo_data)
@@ -263,14 +271,14 @@ with tab1:
     st.line_chart(df_temp_1, color=["#1E3A8A", "#A23B72"], height=200)
     
     df_temp_2 = pd.DataFrame({'Time (s)': range(61), 'Video AI': ai_temp, 'SUMO State': sumo_temp}).set_index('Time (s)')
-    st.markdown("**AI vs SUMO (Perfect Fidelity)**")
+    st.markdown("**Video AI vs SUMO State**")
     st.line_chart(df_temp_2, color=["#0EA5E9", "#06A77D"], height=200)
 
 
 # --- TAB 2: Microsimulation Tuning ---
 with tab2:
     st.header("Physics Engine Calibration")
-    st.markdown("Utilizes Bayesian Optimization to calibrate microscopic car-following models, minimizing Spatial RMSE and ensuring simulated vehicles match real-world dynamics.")
+    st.markdown("Optuna (Bayesian optimization) tunes the Krauss car-following parameters so simulated vehicles match the same vehicles in the video, measured as position error in meters.")
     
     params_path = os.path.join(OUTPUT_DIR, 'best_params.json')
     if os.path.exists(params_path):
@@ -278,7 +286,7 @@ with tab2:
             params = json.load(f)
         
         # SUMO Krauss model defaults for delta comparison
-        _DEFAULTS = {'accel': 3.0, 'decel': 4.5, 'tau': 1.0, 'minGap': 2.5, 'sigma': 0.5}
+        _DEFAULTS = {'accel': 2.6, 'decel': 4.5, 'tau': 1.0, 'minGap': 2.5, 'sigma': 0.5}
         _accel   = params.get('accel',  _DEFAULTS['accel'])
         _decel   = params.get('decel',  _DEFAULTS['decel'])
         _tau     = params.get('tau',    _DEFAULTS['tau'])
@@ -292,28 +300,24 @@ with tab2:
         col4.metric("Min Gap",        f"{_minGap:.2f}m", delta=f"{_minGap - _DEFAULTS['minGap']:.2f} (vs {_DEFAULTS['minGap']})", delta_color="inverse")
         col5.metric("Sigma",          f"{_sigma:.2f}",   delta=f"{_sigma  - _DEFAULTS['sigma']:.2f} (vs {_DEFAULTS['sigma']})",  delta_color="inverse")
     
-    st.markdown("### Trajectory Error Reduction")
-    
-    base_csv = os.path.join(RESULTS_DIR, 'baseline_metrics_summary.csv')
-    opt_csv = os.path.join(RESULTS_DIR, 'optimized_metrics_summary.csv')
-    
-    if os.path.exists(base_csv) and os.path.exists(opt_csv):
-        df_base = pd.read_csv(base_csv)
-        df_opt = pd.read_csv(opt_csv)
-        
-        base_rmse = df_base['Median Spatial RMSE (norm)'].iloc[0]
-        opt_rmse = df_opt['Median Spatial RMSE (norm)'].iloc[0]
-        
-        base_td = df_base['Median Timing Deviation'].iloc[0]
-        opt_td = df_opt['Median Timing Deviation'].iloc[0]
-        
-        c1, c2 = st.columns(2)
-        c1.metric("Median Spatial RMSE", f"{opt_rmse:.4f}", delta=f"{opt_rmse - base_rmse:.4f}")
-        c2.metric("Median Timing Deviation", f"{opt_td:.4f}", delta=f"{opt_td - base_td:.4f}")
-        
-        st.markdown("**Comparative Evaluation**")
-        df_combined = pd.concat([df_base, df_opt])
-        st.dataframe(df_combined, use_container_width=True)
+    st.markdown("### Position Error vs the Video (same vehicles, same moment)")
+    cal_json = os.path.join(RESULTS_DIR, 'calibration_metrics.json')
+    if os.path.exists(cal_json):
+        with open(cal_json) as f:
+            cal = json.load(f)
+        d, c = cal['defaults_on_new_seeds'], cal['calibrated_on_new_seeds']
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Median position error", f"{c['median_error_m']:.1f} m",
+                  delta=f"{c['median_error_m'] - d['median_error_m']:.1f} m vs SUMO defaults", delta_color="inverse")
+        c2.metric("Mean position error", f"{c['position_error_m']:.1f} m",
+                  delta=f"{c['position_error_m'] - d['position_error_m']:.1f} m", delta_color="inverse")
+        c3.metric("Video vehicle-time without a sim match", f"{c['missing_share'] * 100:.0f}%")
+        st.caption("Replay of the video in SUMO with the signal timing observed in the video. "
+                   "Measured on seeds not used for calibration. " + cal.get('method', ''))
+        if cal.get('params_at_search_bound'):
+            st.caption("Parameters at the edge of the search range: " + ", ".join(cal['params_at_search_bound']))
+    else:
+        st.info("Run src/calibration/calibrate_twin.py to generate calibration metrics.")
 
 # --- TAB 3: AI Controller Optimization ---
 with tab3:

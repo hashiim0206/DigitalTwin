@@ -23,6 +23,7 @@ pyyaml>=6.0
 
 # Computer Vision & Trajectory Extraction
 ultralytics>=8.0.0
+lap>=0.5.12          # required by the ByteTrack tracker
 opencv-python>=4.8.0
 filterpy>=1.4.5
 
@@ -30,6 +31,7 @@ filterpy>=1.4.5
 # eclipse-sumo installs the SUMO binaries via pip (skip if SUMO is already on PATH)
 eclipse-sumo>=1.18.0
 traci>=1.18.0
+sumolib>=1.18.0
 
 # Testing
 pytest>=7.0.0

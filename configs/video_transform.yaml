@@ -1,0 +1,31 @@
+# video_transform.yaml
+# Maps SUMO network coordinates (meters) to pixels in data/input.mp4.
+#   x_px = sx * x_m + ox
+#   y_px = sy * y_m + oy
+# The drone view is top-down and axis-aligned with the roads, so an
+# axis-aligned scale + offset is used (a full homography over-fit the
+# landmarks and skewed the lanes). Fit by src/calibration/fit_video_transform.py
+# from the stop-line landmarks below. Re-fit if the video or network changes.
+
+video:
+  path: data/input.mp4
+  fps: 60.0
+  width: 848
+  height: 480
+
+# Stop-line end points: [sumo_x, sumo_y, video_x, video_y]
+landmarks:
+  - [-35.5,  22.8, 287,  79]   # North approach, outer edge
+  - [-13.7,  22.8, 442,  79]   # North approach, median edge
+  - [  5.8, -17.2, 525, 422]   # South approach, outer edge
+  - [-16.0, -17.1, 415, 422]   # South approach, median edge
+  - [  7.5,  21.2, 605, 150]   # East approach, outer edge
+  - [  7.5,  -0.6, 605, 270]   # East approach, median edge
+  - [-37.7, -15.9, 241, 350]   # West approach, outer edge
+  - [-37.7,   5.9, 241, 232]   # West approach, median edge
+
+transform:
+  sx: 7.381
+  ox: 530.659
+  sy: -7.607
+  oy: 271.323

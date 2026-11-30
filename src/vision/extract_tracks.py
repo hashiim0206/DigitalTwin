@@ -1,0 +1,249 @@
+"""
+extract_tracks.py
+Extracts vehicle trajectories from the drone video for the digital twin.
+
+Pipeline
+  1. YOLOv8 detection on every 2nd frame, kept only on the road surface.
+  2. ByteTrack with settings for aerial video (configs/bytetrack_aerial.yaml).
+  3. Kalman-free smoothing: a short moving average on each track.
+  4. Fragment stitching: when a track ends and another starts shortly after
+     where the first one was heading, they are joined into one vehicle.
+  5. Origin and destination from the network geometry: the road a vehicle
+     is first and last seen on, or its heading if it is first seen inside
+     the junction.
+
+Every point keeps its real timestamp, so the simulation can be compared
+with the video at the same moment.
+
+Output: outputs/traffic_data.json (the previous file is kept as
+outputs/traffic_data_v1.json) and results/vision_metrics.json.
+
+Usage: python src/vision/extract_tracks.py
+"""
+
+import json
+import os
+import shutil
+import sys
+from collections import defaultdict
+
+import cv2
+import numpy as np
+import sumolib
+import yaml
+
+base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.append(os.path.join(base_dir, 'src', 'control'))
+
+# COCO classes kept: car, motorcycle, bus, truck, and "traffic light".
+# From directly above, cars pointing north/south are often labeled
+# "traffic light" by the COCO model, so that class is kept too. Detections
+# are only kept on the road surface (road_mask), which removes false hits.
+VEHICLE_CLASSES = [2, 3, 5, 7, 9]
+STRIDE = 2                 # process every 2nd frame (60 fps video -> 30 fps)
+MIN_SECONDS = 0.5          # drop tracks shorter than this
+STITCH_GAP_S = 1.5         # max time gap to join fragments
+STITCH_DIST_M = 4.0        # max distance between prediction and next start
+STATIC_M = 2.0             # total movement below this = standing (queued)
+
+
+def load_transform():
+    with open(os.path.join(base_dir, 'configs', 'video_transform.yaml')) as f:
+        vt = yaml.safe_load(f)
+    t = vt['transform']
+    return vt, lambda px: np.c_[(px[:, 0] - t['ox']) / t['sx'], (px[:, 1] - t['oy']) / t['sy']]
+
+
+def road_mask(shape_hw):
+    """Binary mask of the road surface in video pixels, drawn from the network."""
+    from env import DEFAULT_NET
+    with open(os.path.join(base_dir, 'configs', 'video_transform.yaml')) as f:
+        t = yaml.safe_load(f)['transform']
+    P = lambda pts: np.c_[t['sx'] * np.array(pts)[:, 0] + t['ox'],
+                          t['sy'] * np.array(pts)[:, 1] + t['oy']].astype(np.int32)
+    mask = np.zeros(shape_hw, np.uint8)
+    net = sumolib.net.readNet(os.path.join(base_dir, DEFAULT_NET), withInternal=True)
+    for node in net.getNodes():
+        if len(node.getShape()) >= 3:
+            cv2.fillPoly(mask, [P(node.getShape())], 255)
+    for e in net.getEdges(withInternal=True):
+        for lane in e.getLanes():
+            cv2.polylines(mask, [P(lane.getShape())], False, 255, int(4.0 * abs(t['sx'])))
+    return mask
+
+
+def detect_and_track(video_path):
+    from ultralytics import YOLO
+    model = YOLO(os.path.join(base_dir, 'models', 'yolov8n.pt'))
+    tracker = os.path.join(base_dir, 'configs', 'bytetrack_aerial.yaml')
+    cap = cv2.VideoCapture(video_path)
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    mask = road_mask((int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))))
+    tracks = defaultdict(lambda: {'t': [], 'px': [], 'conf': []})
+    frame_idx, dets_per_frame = 0, []
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if frame_idx % STRIDE == 0:
+            r = model.track(frame, persist=True, conf=0.2, iou=0.5, classes=VEHICLE_CLASSES,
+                            tracker=tracker, verbose=False)[0]
+            n = 0
+            if r.boxes is not None and r.boxes.id is not None:
+                for (cx, cy, _, _), tid, c in zip(r.boxes.xywh.cpu().numpy(), r.boxes.id.cpu().numpy().astype(int),
+                                                  r.boxes.conf.cpu().numpy()):
+                    if not mask[min(int(cy), mask.shape[0] - 1), min(int(cx), mask.shape[1] - 1)]:
+                        continue
+                    tracks[tid]['t'].append(frame_idx / fps)
+                    tracks[tid]['px'].append((float(cx), float(cy)))
+                    tracks[tid]['conf'].append(float(c))
+                    n += 1
+            dets_per_frame.append(n)
+            if frame_idx % 600 == 0:
+                print(f"  frame {frame_idx}: {n} tracked", flush=True)
+        frame_idx += 1
+    return dict(tracks), fps, dets_per_frame
+
+
+def smooth(xy, k=5):
+    if len(xy) < k:
+        return xy
+    pad = np.pad(xy, ((k // 2, k // 2), (0, 0)), mode='edge')
+    ker = np.ones(k) / k
+    return np.c_[np.convolve(pad[:, 0], ker, 'valid'), np.convolve(pad[:, 1], ker, 'valid')]
+
+
+def stitch(tracks):
+    """Greedy join of fragments: end of A -> start of B, by predicted position."""
+    items = sorted(tracks.items(), key=lambda kv: kv[1]['t'][0])
+    merged = {tid: {'t': list(d['t']), 'm': list(map(tuple, d['m']))} for tid, d in items}
+    joins = 0
+    changed = True
+    while changed:
+        changed = False
+        ends = sorted(merged.items(), key=lambda kv: kv[1]['t'][-1])
+        for a_id, a in ends:
+            if a_id not in merged:
+                continue
+            ta, pa = a['t'][-1], np.array(a['m'][-1])
+            k = min(len(a['t']) - 1, 10)
+            va = (pa - np.array(a['m'][-1 - k])) / max(a['t'][-1] - a['t'][-1 - k], 1e-6) if k else np.zeros(2)
+            best, best_d = None, STITCH_DIST_M
+            for b_id, b in merged.items():
+                if b_id == a_id:
+                    continue
+                gap = b['t'][0] - ta
+                if 0 < gap <= STITCH_GAP_S:
+                    d = np.linalg.norm(pa + va * gap - np.array(b['m'][0]))
+                    if d < best_d:
+                        best, best_d = b_id, d
+            if best is not None:
+                b = merged.pop(best)
+                a['t'] += b['t']
+                a['m'] += b['m']
+                joins += 1
+                changed = True
+    return merged, joins
+
+
+def classify_od(net, xy, legs, slip_dest):
+    """Origin / destination legs from first and last positions (meters)."""
+    edge_leg = {}
+    for leg, e in legs.items():
+        for eid in (e['start'], e['signal'], e['slip']):
+            if eid:
+                edge_leg[eid] = ('in', leg)
+        for eid in e['out']:
+            edge_leg[eid] = ('out', leg)
+
+    def road(p):
+        c = [(e, d) for e, d in net.getNeighboringEdges(float(p[0]), float(p[1]), 6.0) if e.getID() in edge_leg]
+        return min(c, key=lambda x: x[1])[0].getID() if c else None
+
+    def heading_leg(v, toward):
+        # direction of travel -> leg it comes from (toward=False) or goes to
+        if np.linalg.norm(v) < 1e-6:
+            return None
+        ang = np.degrees(np.arctan2(v[1], v[0]))  # 0 = east, 90 = north
+        goes = 'east' if -45 <= ang < 45 else 'north' if 45 <= ang < 135 else 'south' if -135 <= ang < -45 else 'west'
+        opposite = {'east': 'west', 'west': 'east', 'north': 'south', 'south': 'north'}
+        return goes if toward else opposite[goes]
+
+    r0, r1 = road(xy[0]), road(xy[-1])
+    k = min(len(xy) - 1, 15)
+    v0, v1 = xy[k] - xy[0], xy[-1] - xy[-1 - k]
+    origin = edge_leg[r0][1] if r0 and edge_leg[r0][0] == 'in' else heading_leg(v0, toward=False)
+    if r1 in slip_dest:
+        dest = slip_dest[r1]
+    elif r1 and edge_leg[r1][0] == 'out':
+        dest = edge_leg[r1][1]
+    else:
+        dest = heading_leg(v1, toward=True)
+    if r0 in slip_dest:
+        dest = slip_dest[r0]
+    return origin, dest
+
+
+def main():
+    from env import LEGS, SLIP_DEST, DEFAULT_NET
+    vt, to_m = load_transform()
+    video = os.path.join(base_dir, vt['video']['path'])
+    print("Detecting and tracking...")
+    raw, fps, dets = detect_and_track(video)
+    print(f"Raw tracks: {len(raw)}")
+
+    tracks = {}
+    for tid, d in raw.items():
+        if len(d['t']) < 2:
+            continue
+        m = smooth(to_m(np.array(d['px'])))
+        tracks[tid] = {'t': d['t'], 'm': m}
+    merged, joins = stitch(tracks)
+    print(f"Stitched {joins} fragments -> {len(merged)} tracks")
+
+    net = sumolib.net.readNet(os.path.join(base_dir, DEFAULT_NET))
+    out, dropped_short, no_od = [], 0, 0
+    sx, ox, sy, oy = (vt['transform'][k] for k in ('sx', 'ox', 'sy', 'oy'))
+    for tid, d in merged.items():
+        t, xy = np.array(d['t']), np.array(d['m'])
+        if t[-1] - t[0] < MIN_SECONDS:
+            dropped_short += 1
+            continue
+        origin, dest = classify_od(net, xy, LEGS, SLIP_DEST)
+        if origin is None or dest is None or origin == dest:
+            no_od += 1
+            continue
+        px = np.c_[sx * xy[:, 0] + ox, sy * xy[:, 1] + oy]
+        moved = float(np.linalg.norm(xy.max(axis=0) - xy.min(axis=0)))
+        out.append({
+            'id': int(tid), 'depart': round(float(t[0]), 3),
+            'origin': origin, 'dest': dest,
+            'is_static': moved < STATIC_M,
+            'times': [round(float(x), 3) for x in t],
+            'positions': [[round(float(a), 1), round(float(b), 1)] for a, b in px],
+        })
+    out.sort(key=lambda v: v['depart'])
+
+    lengths = [v['times'][-1] - v['times'][0] for v in out]
+    metrics = {
+        'frames_processed': len(dets), 'mean_tracked_per_frame': round(float(np.mean(dets)), 1),
+        'raw_tracks': len(raw), 'fragments_joined': joins,
+        'dropped_short': dropped_short, 'dropped_no_od': no_od,
+        'vehicles': len(out), 'standing_vehicles': int(sum(v['is_static'] for v in out)),
+        'track_seconds_median': round(float(np.median(lengths)), 2),
+        'track_seconds_p90': round(float(np.percentile(lengths, 90)), 2),
+    }
+    data_path = os.path.join(base_dir, 'outputs', 'traffic_data.json')
+    backup = os.path.join(base_dir, 'outputs', 'traffic_data_v1.json')
+    if os.path.exists(data_path) and not os.path.exists(backup):
+        shutil.copy(data_path, backup)
+    with open(data_path, 'w') as f:
+        json.dump(out, f)
+    os.makedirs(os.path.join(base_dir, 'results'), exist_ok=True)
+    with open(os.path.join(base_dir, 'results', 'vision_metrics.json'), 'w') as f:
+        json.dump(metrics, f, indent=2)
+    print(json.dumps(metrics, indent=2))
+
+
+if __name__ == "__main__":
+    main()
