@@ -9,13 +9,14 @@
   },
   "raw_tracks": 1379,
   "duplicates_merged": 8,
-  "fragments_joined": 478,
+  "fragments_joined": 502,
   "junction_fragments_joined": 34,
   "queued_redetections_joined": 6,
-  "dropped_short": 50,
-  "dropped_no_od": 38,
-  "vehicles": 452,
-  "standing_vehicles": 46,
-  "track_seconds_median": 3.6,
-  "track_seconds_p90": 9.98
+  "junction_crossings_joined": 24,
+  "dropped_short": 43,
+  "dropped_no_od": 34,
+  "vehicles": 439,
+  "standing_vehicles": 40,
+  "track_seconds_median": 3.8,
+  "track_seconds_p90": 10.31
 }

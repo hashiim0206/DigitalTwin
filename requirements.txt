@@ -6,15 +6,13 @@ Pillow>=10.0.0
 # Data Processing & Analysis
 numpy>=1.24.0
 pandas>=2.0.0
-scipy>=1.10.0
-scikit-learn>=1.0.0
 
 # Visualization & Plotting
 matplotlib>=3.7.0
-seaborn>=0.12.0
 
 # Deep Learning, RL & Optimization
 torch>=2.0.0
+torchvision>=0.15.0
 gymnasium>=0.29.0
 stable-baselines3>=2.0.0
 tensorboard>=2.14.0
@@ -25,7 +23,6 @@ pyyaml>=6.0
 ultralytics>=8.0.0
 lap>=0.5.12          # required by the ByteTrack tracker
 opencv-python>=4.8.0
-filterpy>=1.4.5
 
 # SUMO Microsimulation Integration
 # eclipse-sumo installs the SUMO binaries via pip (skip if SUMO is already on PATH)

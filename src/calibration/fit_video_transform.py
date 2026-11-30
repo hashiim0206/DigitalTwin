@@ -40,7 +40,7 @@ def main():
     cap.set(cv2.CAP_PROP_POS_FRAMES, 300)
     ok, frame = cap.read()
     if ok:
-        net = sumolib.net.readNet(os.path.join(base_dir, 'configs', 'version.net.xml'))
+        net = sumolib.net.readNet(os.path.join(base_dir, 'configs', 'intersection.net.xml'))
         for e in net.getEdges():
             for lane in e.getLanes():
                 s = np.array(lane.getShape())

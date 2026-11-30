@@ -2,48 +2,154 @@
   "forecast": {
     "3s": {
       "twin": {
-        "within_5m_pct": 19.9,
-        "within_10m_pct": 32.2,
-        "median_error_m": 14.1,
-        "samples": 423
+        "within_5m_pct": 49.7,
+        "within_10m_pct": 69.7,
+        "median_error_m": 5.0,
+        "samples": 459
       },
       "constant_velocity_baseline": {
-        "within_5m_pct": 75.2,
-        "within_10m_pct": 83.7,
-        "median_error_m": 0.4,
-        "samples": 423
+        "within_5m_pct": 71.2,
+        "within_10m_pct": 81.0,
+        "median_error_m": 0.5,
+        "samples": 459
       }
     },
     "5s": {
       "twin": {
-        "within_5m_pct": 23.1,
-        "within_10m_pct": 30.6,
-        "median_error_m": 18.3,
-        "samples": 363
+        "within_5m_pct": 55.6,
+        "within_10m_pct": 77.0,
+        "median_error_m": 4.4,
+        "samples": 378
       },
       "constant_velocity_baseline": {
-        "within_5m_pct": 80.2,
-        "within_10m_pct": 87.6,
+        "within_5m_pct": 77.0,
+        "within_10m_pct": 84.9,
         "median_error_m": 0.7,
-        "samples": 363
+        "samples": 378
       }
     }
   },
   "synced": {
-    "within_5m_pct": 88.8,
-    "within_10m_pct": 91.3,
+    "within_5m_pct": 96.9,
+    "within_10m_pct": 98.6,
     "median_error_m": 0.0,
-    "samples": 3817
+    "samples": 4614
   },
   "free_run_56s": {
-    "within_5m_pct": 15.4,
-    "within_10m_pct": 25.5,
-    "median_error_m": 16.6,
-    "samples": 6126
+    "within_5m_pct": 27.6,
+    "within_10m_pct": 40.7,
+    "median_error_m": 10.5,
+    "samples": 6201
+  },
+  "flow": {
+    "movements": [
+      {
+        "movement": "east->north",
+        "video": 31,
+        "twin": 39.3,
+        "geh": 11.27
+      },
+      {
+        "movement": "east->south",
+        "video": 9,
+        "twin": 12.7,
+        "geh": 8.93
+      },
+      {
+        "movement": "east->west",
+        "video": 34,
+        "twin": 27.0,
+        "geh": 10.16
+      },
+      {
+        "movement": "north->east",
+        "video": 14,
+        "twin": 16.0,
+        "geh": 4.14
+      },
+      {
+        "movement": "north->south",
+        "video": 31,
+        "twin": 28.7,
+        "geh": 3.43
+      },
+      {
+        "movement": "north->west",
+        "video": 4,
+        "twin": 4.0,
+        "geh": 0.0
+      },
+      {
+        "movement": "south->east",
+        "video": 9,
+        "twin": 6.0,
+        "geh": 8.78
+      },
+      {
+        "movement": "south->north",
+        "video": 1,
+        "twin": 4.0,
+        "geh": 15.21
+      },
+      {
+        "movement": "west->east",
+        "video": 49,
+        "twin": 32.0,
+        "geh": 21.42
+      },
+      {
+        "movement": "west->north",
+        "video": 6,
+        "twin": 11.0,
+        "geh": 13.75
+      },
+      {
+        "movement": "west->south",
+        "video": 19,
+        "twin": 22.0,
+        "geh": 5.31
+      }
+    ],
+    "movements_geh_below_5_pct": 27.3,
+    "total_through_junction": {
+      "video": 207,
+      "twin": 202.7
+    },
+    "queue_reach_per_approach": {
+      "north": {
+        "video_mean_m": 1.1,
+        "twin_mean_m": 6.5,
+        "mean_abs_diff_m": 5.6,
+        "correlation_over_time": 0.2
+      },
+      "south": {
+        "video_mean_m": 0.0,
+        "twin_mean_m": 0.2,
+        "mean_abs_diff_m": 0.2,
+        "correlation_over_time": null
+      },
+      "east": {
+        "video_mean_m": 23.9,
+        "twin_mean_m": 29.8,
+        "mean_abs_diff_m": 9.1,
+        "correlation_over_time": -0.21
+      },
+      "west": {
+        "video_mean_m": 23.6,
+        "twin_mean_m": 23.4,
+        "mean_abs_diff_m": 11.0,
+        "correlation_over_time": -0.35
+      }
+    },
+    "moving_speed_median_mps": {
+      "video": 17.0,
+      "twin": 8.7
+    },
+    "note": "Movements count vehicles that left their approach road within the clip. Queue reach = distance from the stop line to the farthest standing car, within the video frame."
   },
   "coverage": {
-    "tracked_vehicles": 452,
-    "simulated_vehicles": 452,
+    "tracked_vehicles": 439,
+    "simulated_vehicles": 439,
     "tracked_vehicles_simulated_pct": 100.0
   },
   "seeds": [

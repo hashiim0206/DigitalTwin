@@ -106,38 +106,59 @@ Built from `outputs/background_median.png` (median of 120 frames, cars removed):
 
 ## 📊 Results
 
-All numbers come from the files in `results/`, written by `run_pipeline.py`.
+All numbers come from files in `results/`, written by `python run_pipeline.py`
+(see [RUN_IN_ANTIGRAVITY.md](RUN_IN_ANTIGRAVITY.md)). Every vehicle in SUMO is
+added and, in sync mode, positioned through TraCI.
 
-**Detection** (`results/vision_metrics.json`): about 30 tracked cars per frame (up from 17 with YOLO alone) by fusing three detectors: YOLOv8, YOLOv8 on the frame rotated 90° (north-south cars), and background subtraction (moving cars). Median track 3.6 s.
+**Detection** (`results/vision_metrics.json`): about 30 tracked cars per frame, 439 vehicles,
+from three fused detectors (YOLOv8, YOLOv8 on the frame rotated 90°, background subtraction).
 
-**Twin accuracy** (`results/twin_accuracy.json`). The twin runs like an operational digital twin: cars seen in the video are synchronized to their tracks, and SUMO predicts what happens next.
+**Signal plan observed in the video** (`configs/observed_signal.yaml`): North-South through and
+left 0 to 22.5 s, East-West protected left 26.5 to 35 s, East-West through 39.6 to 56 s.
 
-| Test | Within 5 m | Within 10 m | Median error |
-|---|---|---|---|
-| Synchronized (cars placed on the road network) | 89% | 91% | 0.0 m |
-| Forecast 3 s ahead, SUMO twin | 20% | 32% | 14.1 m |
-| Forecast 3 s ahead, baseline: keep current speed | 75% | 84% | 0.4 m |
-| Forecast 5 s ahead, SUMO twin | 23% | 31% | 18.3 m |
-| Free run, whole 56 s clip | 15% | 26% | 16.6 m |
+**Twin accuracy** (`results/twin_accuracy.json`, 3 seeds):
 
-All 452 tracked vehicles are simulated.
+| Test | Within 5 m | Within 10 m |
+|---|---|---|
+| Synchronized to tracks | 96.9% | (median error 0.0 m) |
+| Forecast 3 s ahead, twin | 49.7% | 69.7% |
+| Forecast 3 s ahead, keep-speed baseline | 71.2% | 81.0% |
+| Forecast 5 s ahead, twin | 55.6% | 77.0% |
+| Forecast 5 s ahead, keep-speed baseline | 77.0% | 84.9% |
+| Free run, whole 56 s clip | | 40.7% |
 
-**What this means:** the twin mirrors the video well while it is synchronized, but its forecasts are currently worse than simply keeping each car's current speed. The detector still misses about half of the queued cars, so released cars roll forward into gaps that real cars fill. Better detection is the next step (see Limitations).
+All 439 tracked vehicles are simulated.
 
-**Observed signal** (`configs/observed_signal.yaml`): North-South green 0 to 23 s, East-West green 27 to 56 s, with permitted left turns.
+**Traffic flow, free-running twin vs video:**
 
-**Calibration** (`results/calibration_metrics.json`): driver parameters tuned with Optuna on the replay; see the file for before and after errors on held-out seeds.
+| Measure | Video | Twin |
+|---|---|---|
+| Vehicles through the junction | 207 | 202.7 |
+| Movements with GEH < 5 | | 27% (3 of 11) |
+| Moving speed, median | 17.0 m/s | 8.7 m/s |
+| Queue reach, east / west (mean) | 23.9 / 23.6 m | 29.8 / 23.4 m |
 
-**Queue predictor** (`results/predictor_metrics.json`): 30 s ahead; see the file for validation error vs a persistence baseline.
+**What this means.** The twin reproduces the total flow through the junction (within 2%) and the
+average queue lengths, and it mirrors the video closely while synchronized. It does not yet
+predict individual cars better than the keep-speed baseline. Twin cars move at about half the
+real speed, and per-movement counts and the timing of queue discharge do not match well. The
+main cause is the input data: about half the cars are missed or tracked in short pieces (see
+Limitations).
 
-**RL evaluation:** run the RL commands above. `results/evaluation_metrics.csv` reports mean and standard deviation over 10 seeds for the observed signal, the Delay-Only agent, and the Digital-Twin agent.
+**Calibration** (`results/calibration_metrics.json`) and **queue predictor**
+(`results/predictor_metrics.json`): see the files for before and after values on held-out seeds.
+
+**RL evaluation:** run the RL commands in RUN_IN_ANTIGRAVITY.md. `results/evaluation_metrics.csv`
+reports mean and standard deviation over 10 seeds for the observed signal, the Delay-Only agent,
+and the Digital-Twin agent.
 
 ---
 
 ## ⚠️ Limitations
 
 * **Detection (main limit).** Even with three fused detectors, about 30 of roughly 50 to 70 visible cars are tracked, and standing white or silver cars in queues are missed most. Missing queued cars leave gaps in the twin's queues, which is the main reason forecasts are worse than the keep-speed baseline. `src/vision/finetune_detector.py` fine-tunes YOLOv8 on VisDrone (aerial images, needs a GPU); then rerun `python run_pipeline.py`.
-* **Free-run fidelity.** Without synchronization, small errors add up and twin cars block each other, so the free-run numbers are low.
+* **Twin speed and queue timing.** Moving twin cars are about half as fast as real ones, and queues clear at different times than in the video. Missing and broken tracks create gaps and duplicate cars in the twin.
+* **Geometry measured by hand.** Lane edges, medians and islands in `src/network/build_network.py` were measured on a 480p car-free background image. Satellite imagery of the site would improve them.
 * **Network geometry.** Lane counts and turn assignments are read from a 480p frame and partly inferred from lane markings. Check against satellite imagery of the site if available.
 * **Signal timing.** Estimated from one 56-second clip, so only one cycle is observed.
 * **Calibration.** `tau` and `decel` end at the edge of their (realistic) search ranges, a sign the model is compensating for data errors.
@@ -151,11 +172,10 @@ All 452 tracked vehicles are simulated.
 ```
 DigitalTwin/
 ├── configs/
-│   ├── intersection.net.xml        # SUMO network built from the video
+│   ├── intersection.net.xml        # SUMO network built from the video (build_network.py)
 │   ├── video_transform.yaml        # SUMO meters <-> video pixels
 │   ├── observed_signal.yaml        # signal timing estimated from the video
-│   ├── bytetrack_aerial.yaml       # tracker settings for drone video
-│   └── version.net.xml             # previous network (kept for reference)
+│   └── bytetrack_aerial.yaml       # tracker settings for drone video
 ├── data/
 │   ├── gg.csv                      # manual vehicle counts
 │   └── input.mp4                   # source drone video
@@ -186,7 +206,8 @@ DigitalTwin/
 │   │   └── ablation.py             # fidelity-weight sweep
 │   ├── render_demo.py              # side-by-side demo video
 │   ├── app.py                      # Streamlit dashboard
-│   └── traffic_master.py, ...      # earlier pipeline (kept for reference)
+│   └── ...
+├── legacy/                         # previous pipeline and its outputs (not current results)
 └── tests/test_env.py
 ```
 

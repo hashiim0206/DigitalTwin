@@ -190,6 +190,11 @@ class SumoDTEnv(gym.Env):
         self.curr_time = 0.0
         self.sync_mode = False   # True: observed cars follow their video track
         self.lost_timeout = 2.0  # s; in sync mode, remove cars not seen for this long
+        self.fill_gaps = True    # in sync mode, fill queue gaps with placeholders
+        self.remove_overlaps = False  # tested: slightly lowers forecast accuracy (62% vs 65%)
+        self.overlap_ahead_m = 6.0  # unobserved car this close ahead of an observed one is removed
+        self._ph_counter = itertools.count()
+        self.placeholders = 0
         self._synced = set()
         self._reset_counters()
 
@@ -206,6 +211,8 @@ class SumoDTEnv(gym.Env):
 
     def _reset_counters(self):
         self.queue_log = []
+        self._ins_idx = 0
+        self.failed_insertions = 0
 
     def _build_green_states(self):
         """Signal state string for each action, from link turn directions."""
@@ -220,6 +227,30 @@ class SumoDTEnv(gym.Env):
         for a, moves in PHASES.items():
             states[a] = "".join('G' if info.get(i) in moves else 'r' for i in range(n_links))
         return states
+
+    def _group_state(self, name):
+        """
+        Signal state for a phase named like 'ns_left+ns_through' or 'ew_left'.
+        through -> straight movements (and the north curb right) on green;
+        left    -> protected ('G') unless the opposing through movement is
+                   green in the same phase, then permitted ('g').
+        """
+        groups = set(name.split('+'))
+        axis_edges = {'ns': {'N', 'S'}, 'ew': {'E', 'W'}}
+        out = []
+        for i in range(self._n_links):
+            edge, d = self._link_info.get(i, (None, None))
+            c = 'r'
+            for g in groups:
+                axis, turn = g.split('_')
+                if edge not in axis_edges[axis]:
+                    continue
+                if turn == 'through' and d in ('s', 'r'):
+                    c = 'G'
+                elif turn == 'left' and d == 'l':
+                    c = 'g' if f'{axis}_through' in groups else 'G'
+            out.append(c)
+        return "".join(out)
 
     def _combined_state(self, approaches):
         """Through and right on green, lefts permitted (yield), for the given approaches."""
@@ -416,7 +447,8 @@ class SumoDTEnv(gym.Env):
         return plan, stats
 
     def _write_vtype_file(self):
-        """Route file: calibrated vehicle type plus every real vehicle."""
+        """Route file with only the calibrated vehicle type. Vehicles are
+        added through TraCI during the simulation (see _insert_due)."""
         p = self.car_params
         with open(self.route_file, "w") as f:
             f.write('<routes>\n')
@@ -424,21 +456,29 @@ class SumoDTEnv(gym.Env):
                     f'sigma="{p.get("sigma", 0.5)}" minGap="{p.get("minGap", 2.5)}" '
                     f'tau="{p.get("tau", 1.0)}" speedFactor="{p.get("speedFactor", 1.0)}" '
                     f'length="4.8" maxSpeed="70" lcStrategic="5" lcAssertive="3" lcCooperative="1"/>\n')
-            step = self.step_length
-            for depart, vid, route, lane, pos, speed in self.insertions:
-                # SUMO inserts on whole simulation steps: enter at the next
-                # step, moved forward by the distance driven until then
-                t_in = np.ceil(depart / step - 1e-9) * step
-                try:
-                    v = float(speed)
-                except ValueError:
-                    v = 0.0
-                lane_len = self.net.getEdge(route[0]).getLanes()[0].getLength()
-                pos_in = min(pos + v * (t_in - depart), lane_len - 0.5)
-                f.write(f'    <vehicle id="{vid}" type="car" depart="{t_in:.2f}" departLane="{lane}" '
-                        f'departPos="{pos_in:.1f}" departSpeed="{speed}" insertionChecks="none">\n'
-                        f'        <route edges="{" ".join(route)}"/>\n    </vehicle>\n')
             f.write('</routes>\n')
+
+    def _insert_due(self, t_next):
+        """
+        Add, through TraCI, every real vehicle whose entry time falls before
+        the end of the coming step. It enters at its observed lane, position
+        and speed, moved forward by the distance it drives until t_next.
+        """
+        while self._ins_idx < len(self.insertions) and self.insertions[self._ins_idx][0] <= t_next + 1e-9:
+            depart, vid, route, lane, pos, speed = self.insertions[self._ins_idx]
+            self._ins_idx += 1
+            try:
+                v = float(speed)
+            except ValueError:
+                v = 0.0
+            lane_len = self.net.getEdge(route[0]).getLanes()[0].getLength()
+            pos_in = min(pos + v * max(t_next - depart, 0.0), lane_len - 0.5)
+            try:
+                self.conn.route.add(f"r_{vid}", route)
+                self.conn.vehicle.add(vid, f"r_{vid}", typeID="car", depart="now", departLane=lane,
+                                      departPos=f"{pos_in:.1f}", departSpeed=speed)
+            except traci.TraCIException:
+                self.failed_insertions += 1
 
     def _start_sumo(self, sumo_seed):
         args = [
@@ -452,6 +492,7 @@ class SumoDTEnv(gym.Env):
             # other forever (left-turners vs opposing through traffic); after
             # 2 s a blocker is ignored, as drivers squeeze past in reality
             "--ignore-junction-blocker", "2",
+            "--insertion-checks", "none",  # cars enter exactly where the video shows them
         ]
         if self.conn is None:
             traci.start(["sumo"] + args, label=self.label)
@@ -481,11 +522,18 @@ class SumoDTEnv(gym.Env):
         if self.fixed_time == 'observed':
             with open(os.path.join(base_dir, 'configs', 'observed_signal.yaml')) as f:
                 plan = yaml.safe_load(f)['plan']
-            ns, ew = self._combined_state({'N', 'S'}), self._combined_state({'E', 'W'})
             red = 'r' * self._n_links
-            states = {'ns_all': ns, 'ew_all': ew, 'all_red': red,
-                      'ns_yellow': self._yellow_state(ns, red), 'ew_yellow': self._yellow_state(ew, red)}
-            phases = [T.Phase(float(d), states[name]) for name, d in plan]
+            for name, d in plan:
+                if name == 'all_red':
+                    st = red
+                elif name.startswith('yellow:'):
+                    st = self._yellow_state(self._group_state(name[7:]), red)
+                elif name in ('ns_all', 'ew_all', 'ns_yellow', 'ew_yellow'):  # older plan format
+                    base = self._combined_state({'N', 'S'} if name.startswith('ns') else {'E', 'W'})
+                    st = base if name.endswith('all') else self._yellow_state(base, red)
+                else:
+                    st = self._group_state(name)
+                phases.append(T.Phase(float(d), st))
         else:
             order = [0, 2, 1, 3]
             dur = {0: self.fixed_time['through'], 1: self.fixed_time['through'],
@@ -605,17 +653,130 @@ class SumoDTEnv(gym.Env):
         for vid in (self._synced - now) & active:
             self.conn.vehicle.setSpeed(vid, -1)  # back to the driver model
         self._synced = now
+        if self.remove_overlaps:
+            self._remove_overlaps(now)
+        if self.fill_gaps:
+            self.fill_queue_gaps()
+
+    def _remove_overlaps(self, observed):
+        """
+        Remove unobserved twin cars (stale cars and placeholders) that sit on
+        top of, or just in front of, an observed car in the same lane: the
+        sensors show that space is not occupied by another car.
+        """
+        by_lane = {}
+        for vid in self.conn.vehicle.getIDList():
+            by_lane.setdefault(self.conn.vehicle.getLaneID(vid), []).append(vid)
+        for lane, ids in by_lane.items():
+            obs = [(self.conn.vehicle.getLanePosition(v), v) for v in ids if v in observed]
+            if not obs:
+                continue
+            for v in ids:
+                if v in observed:
+                    continue
+                p = self.conn.vehicle.getLanePosition(v)
+                if any(-3.0 < p - q < self.overlap_ahead_m for q, _ in obs):
+                    try:
+                        self.conn.vehicle.remove(v)
+                    except traci.TraCIException:
+                        pass
+
+    def fill_queue_gaps(self):
+        """
+        The detector misses many standing cars in queues, so the twin's queues
+        have gaps and cars roll forward into them when released. In every
+        lane where tracked cars are standing, the gaps between standing cars
+        (and, on a red light, between the stop line and the first car) are
+        filled with placeholder cars ("ph_*"). Placeholders are never compared
+        with the video; they only stand in for cars the detector missed, and
+        drive off like normal cars when the light turns green.
+        """
+        slot = 4.8 + float(self.car_params.get('minGap', 2.5))  # length + gap
+        state = self.conn.trafficlight.getRedYellowGreenState(self.tls_id)
+        lanes = self._queue_lanes(state)
+        standing_at = {}
+        for lane_id, _, _ in lanes:
+            ids = self.conn.lane.getLastStepVehicleIDs(lane_id)
+            standing_at[lane_id] = sorted(self.conn.vehicle.getLanePosition(v) for v in ids
+                                          if self.conn.vehicle.getSpeed(v) < 0.5 and not v.startswith('ph_'))
+        for lane_id, red, downstream in lanes:
+            ids = self.conn.lane.getLastStepVehicleIDs(lane_id)
+            all_pos = sorted(self.conn.vehicle.getLanePosition(v) for v in ids)
+            lane_len = self.conn.lane.getLength(lane_id)
+            positions = standing_at[lane_id]
+            gaps = list(zip(positions[:-1], positions[1:]))
+            if red and positions:
+                gaps.append((positions[-1], lane_len + slot - 1.0))  # first car -> end of lane
+            # whole short stop-line lane is empty but the queue behind it stands
+            if red and not positions:
+                feeders = [u for u, _, d in lanes if lane_id in d and standing_at[u]
+                           and standing_at[u][-1] > self.conn.lane.getLength(u) - 2 * slot]
+                if feeders:
+                    gaps.append((-slot + 1.0, lane_len + slot - 1.0))
+            for back, front in gaps:
+                n = int((front - back) / slot) - 1
+                for i in range(1, n + 1):
+                    pos = back + i * slot
+                    if pos < 0 or pos > lane_len - 1.0 or any(abs(pos - q) < slot * 0.9 for q in all_pos):
+                        continue
+                    self._add_placeholder(lane_id, pos)
+                    all_pos.append(pos)
+
+    def _queue_lanes(self, state):
+        """
+        (lane id, red, downstream signal lanes) for every approach lane.
+        A stop-line lane is red when all its signal links are red; an
+        upstream lane is red when every signal lane it feeds is red (lanes
+        feeding only a slip lane are never red).
+        """
+        if not hasattr(self, '_lane_links'):
+            self._lane_links = {}
+            for i, link in enumerate(self.conn.trafficlight.getControlledLinks(self.tls_id)):
+                if link:
+                    self._lane_links.setdefault(link[0][0], []).append(i)
+        red_of = {lid: all(state[i] in 'rRy' for i in idx) for lid, idx in self._lane_links.items()}
+        out = []
+        for leg in LEGS.values():
+            for k in range(self.conn.edge.getLaneNumber(leg['signal'])):
+                lid = f"{leg['signal']}_{k}"
+                out.append((lid, red_of.get(lid, False), []))
+            if leg['start'] != leg['signal']:
+                for lane in self.net.getEdge(leg['start']).getLanes():
+                    down = [c.getToLane().getID() for c in lane.getOutgoing()
+                            if c.getTo().getID() == leg['signal']]
+                    red = bool(down) and all(red_of.get(d, False) for d in down)
+                    out.append((lane.getID(), red, down))
+        return out
+
+    def _add_placeholder(self, lane_id, pos):
+        lane = self.net.getLane(lane_id)
+        edge = lane.getEdge().getID()
+        for leg in APPROACH_ORDER:
+            route = self._route(edge, LEGS[leg]['out'][0])
+            if route and (len(route) == 1 or self._lane_reaches(lane, route[1:])):
+                vid = f"ph_{next(self._ph_counter)}"
+                try:
+                    self.conn.route.add(f"r_{vid}", route)
+                    self.conn.vehicle.add(vid, f"r_{vid}", typeID="car", departLane=str(lane.getIndex()),
+                                          departPos=f"{pos:.1f}", departSpeed="0")
+                    self.placeholders += 1
+                except traci.TraCIException:
+                    pass
+                return
 
     def save_state(self, path):
         self.conn.simulation.saveState(path)
+        self._saved_ins_idx = self._ins_idx
 
     def load_state(self, path):
         self.conn.simulation.loadState(path)
         self.curr_time = self.conn.simulation.getTime()
+        self._ins_idx = self._saved_ins_idx
 
     def _advance(self, seconds, m):
         end = self.curr_time + seconds
         while self.curr_time < end - 1e-9 and self.curr_time < self.max_steps:
+            self._insert_due(self.curr_time + self.tick)
             if self.sync_mode:
                 self.sync(self.curr_time + self.tick)
             self.conn.simulationStep()
@@ -668,7 +829,7 @@ class SumoDTEnv(gym.Env):
 
         reward = -(self.w_delay * m['delay']) - (self.w_fidelity * m['fidelity'])
         terminated = bool(self.curr_time >= self.max_steps)
-        info = dict(m, **self.insert_stats)
+        info = dict(m, failed_insertions=self.failed_insertions, **self.insert_stats)
         return self._get_obs(), float(reward), terminated, False, info
 
     def reset(self, seed=None, options=None):
@@ -679,6 +840,7 @@ class SumoDTEnv(gym.Env):
         self._reset_counters()
         self.current_action = 0
         self._synced = set()
+        self.placeholders = 0
         if self.predictor is not None:
             self.predictor.reset()
         if self.control_signals:

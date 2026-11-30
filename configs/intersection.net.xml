@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<!-- generated on 2026-11-30T13:46:07.816719-05:00 by Eclipse SUMO netconvert 1.28.0
+<!-- generated on 2026-11-30T15:45:36.769946-05:00 by Eclipse SUMO netconvert 1.28.0
 <netconvertConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/netconvertConfiguration.xsd">
 
     <input>
-        <node-files value="/tmp/tmpq8um5n02/n.nod.xml"/>
-        <edge-files value="/tmp/tmpq8um5n02/n.edg.xml"/>
-        <connection-files value="/tmp/tmpq8um5n02/n.con.xml"/>
+        <node-files value="/tmp/tmps4ystppc/n.nod.xml"/>
+        <edge-files value="/tmp/tmps4ystppc/n.edg.xml"/>
+        <connection-files value="/tmp/tmps4ystppc/n.con.xml"/>
     </input>
 
     <output>
@@ -24,17 +24,18 @@
     <junctions>
         <no-turnarounds value="true"/>
         <junctions.corner-detail value="5"/>
+        <junctions.limit-turn-speed value="-1"/>
     </junctions>
 
 </netconvertConfiguration>
 -->
 
-<net version="1.20" junctionCornerDetail="5" limitTurnSpeed="5.50" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/net_file.xsd">
+<net version="1.20" junctionCornerDetail="5" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/net_file.xsd">
 
     <location netOffset="0.00,0.00" convBoundary="-107.12,-61.61,77.14,69.85" origBoundary="-107.12,-61.61,77.14,69.85" projParameter="!"/>
 
     <edge id=":C_0" function="internal">
-        <lane id=":C_0_0" index="0" speed="8.48" length="16.03" width="3.30" shape="-29.07,25.28 -29.71,21.03 -31.61,18.00 -34.79,16.18 -39.24,15.57"/>
+        <lane id=":C_0_0" index="0" speed="20.12" length="16.03" width="3.30" shape="-29.07,25.28 -29.71,21.03 -31.61,18.00 -34.79,16.18 -39.24,15.57"/>
     </edge>
     <edge id=":C_1" function="internal">
         <lane id=":C_1_0" index="0" speed="20.12" length="45.09" width="3.30" shape="-25.77,25.28 -25.34,-19.81"/>
@@ -42,12 +43,12 @@
         <lane id=":C_1_2" index="2" speed="20.12" length="45.09" width="3.30" shape="-19.17,25.28 -18.74,-19.81"/>
     </edge>
     <edge id=":C_4" function="internal">
-        <lane id=":C_4_0" index="0" speed="14.16" length="22.89" width="3.30" shape="-15.87,25.28 -14.25,11.36 -10.35,3.39"/>
-        <lane id=":C_4_1" index="1" speed="13.35" length="14.68" width="3.30" shape="-12.57,25.28 -11.16,12.81 -10.24,10.89"/>
+        <lane id=":C_4_0" index="0" speed="20.12" length="22.89" width="3.30" shape="-15.87,25.28 -14.25,11.36 -10.35,3.39"/>
+        <lane id=":C_4_1" index="1" speed="20.12" length="14.68" width="3.30" shape="-12.57,25.28 -11.16,12.81 -10.24,10.89"/>
     </edge>
     <edge id=":C_21" function="internal">
-        <lane id=":C_21_0" index="0" speed="14.16" length="23.78" width="3.30" shape="-10.35,3.39 -9.38,1.42 -1.28,-4.54 10.07,-6.53"/>
-        <lane id=":C_21_1" index="1" speed="13.35" length="26.68" width="3.30" shape="-10.24,10.89 -6.91,3.90 0.16,-1.45 10.07,-3.23"/>
+        <lane id=":C_21_0" index="0" speed="20.12" length="23.78" width="3.30" shape="-10.35,3.39 -9.38,1.42 -1.28,-4.54 10.07,-6.53"/>
+        <lane id=":C_21_1" index="1" speed="20.12" length="26.68" width="3.30" shape="-10.24,10.89 -6.91,3.90 0.16,-1.45 10.07,-3.23"/>
     </edge>
     <edge id=":C_6" function="internal">
         <lane id=":C_6_0" index="0" speed="20.12" length="49.31" width="3.30" shape="10.07,14.92 -39.24,15.57"/>
@@ -55,12 +56,12 @@
         <lane id=":C_6_2" index="2" speed="20.12" length="49.31" width="3.30" shape="10.07,8.32 -39.24,8.97"/>
     </edge>
     <edge id=":C_9" function="internal">
-        <lane id=":C_9_0" index="0" speed="14.07" length="22.93" width="3.30" shape="10.07,5.02 -3.98,3.47 -11.96,-0.23"/>
-        <lane id=":C_9_1" index="1" speed="13.26" length="14.52" width="3.30" shape="10.07,1.72 -2.53,0.37 -4.22,-0.38"/>
+        <lane id=":C_9_0" index="0" speed="20.12" length="22.93" width="3.30" shape="10.07,5.02 -3.98,3.47 -11.96,-0.23"/>
+        <lane id=":C_9_1" index="1" speed="20.12" length="14.52" width="3.30" shape="10.07,1.72 -2.53,0.37 -4.22,-0.38"/>
     </edge>
     <edge id=":C_22" function="internal">
-        <lane id=":C_22_0" index="0" speed="14.07" length="23.13" width="3.30" shape="-11.96,-0.23 -14.01,-1.19 -20.03,-8.95 -22.04,-19.81"/>
-        <lane id=":C_22_1" index="1" speed="13.26" length="26.24" width="3.30" shape="-4.22,-0.38 -11.54,-3.66 -16.94,-10.39 -18.74,-19.81"/>
+        <lane id=":C_22_0" index="0" speed="20.12" length="23.13" width="3.30" shape="-11.96,-0.23 -14.01,-1.19 -20.03,-8.95 -22.04,-19.81"/>
+        <lane id=":C_22_1" index="1" speed="20.12" length="26.24" width="3.30" shape="-4.22,-0.38 -11.54,-3.66 -16.94,-10.39 -18.74,-19.81"/>
     </edge>
     <edge id=":C_11" function="internal">
         <lane id=":C_11_0" index="0" speed="20.12" length="45.09" width="3.30" shape="-1.48,-19.81 -0.85,25.28"/>
@@ -68,12 +69,12 @@
         <lane id=":C_11_2" index="2" speed="20.12" length="45.09" width="3.30" shape="-8.08,-19.81 -7.45,25.28"/>
     </edge>
     <edge id=":C_14" function="internal">
-        <lane id=":C_14_0" index="0" speed="14.42" length="21.09" width="3.30" shape="-11.38,-19.81 -13.12,-5.78 -16.33,0.39"/>
-        <lane id=":C_14_1" index="1" speed="13.62" length="12.79" width="3.30" shape="-14.68,-19.81 -16.21,-7.22 -16.26,-7.13"/>
+        <lane id=":C_14_0" index="0" speed="20.12" length="21.09" width="3.30" shape="-11.38,-19.81 -13.12,-5.78 -16.33,0.39"/>
+        <lane id=":C_14_1" index="1" speed="20.12" length="12.79" width="3.30" shape="-14.68,-19.81 -16.21,-7.22 -16.26,-7.13"/>
     </edge>
     <edge id=":C_23" function="internal">
-        <lane id=":C_23_0" index="0" speed="14.42" length="27.29" width="3.30" shape="-16.33,0.39 -18.34,4.25 -27.05,10.26 -39.24,12.27"/>
-        <lane id=":C_23_1" index="1" speed="13.62" length="30.28" width="3.30" shape="-16.26,-7.13 -20.82,1.77 -28.50,7.17 -39.24,8.97"/>
+        <lane id=":C_23_0" index="0" speed="20.12" length="27.29" width="3.30" shape="-16.33,0.39 -18.34,4.25 -27.05,10.26 -39.24,12.27"/>
+        <lane id=":C_23_1" index="1" speed="20.12" length="30.28" width="3.30" shape="-16.26,-7.13 -20.82,1.77 -28.50,7.17 -39.24,8.97"/>
     </edge>
     <edge id=":C_16" function="internal">
         <lane id=":C_16_0" index="0" speed="20.12" length="49.32" width="3.30" shape="-39.24,-8.92 10.07,-9.83"/>
@@ -81,15 +82,15 @@
         <lane id=":C_16_2" index="2" speed="20.12" length="49.32" width="3.30" shape="-39.24,-2.32 10.07,-3.23"/>
     </edge>
     <edge id=":C_19" function="internal">
-        <lane id=":C_19_0" index="0" speed="14.39" length="24.74" width="3.30" shape="-39.24,0.98 -23.89,2.50 -15.29,6.07"/>
-        <lane id=":C_19_1" index="1" speed="13.60" length="15.58" width="3.30" shape="-39.24,4.28 -25.33,5.59 -23.83,6.19"/>
+        <lane id=":C_19_0" index="0" speed="20.12" length="24.74" width="3.30" shape="-39.24,0.98 -23.89,2.50 -15.29,6.07"/>
+        <lane id=":C_19_1" index="1" speed="20.12" length="15.58" width="3.30" shape="-39.24,4.28 -25.33,5.59 -23.83,6.19"/>
     </edge>
     <edge id=":C_24" function="internal">
-        <lane id=":C_24_0" index="0" speed="14.39" length="23.47" width="3.30" shape="-15.29,6.07 -12.92,7.06 -6.34,14.65 -4.15,25.28"/>
-        <lane id=":C_24_1" index="1" speed="13.60" length="27.34" width="3.30" shape="-23.83,6.19 -15.40,9.53 -9.44,16.09 -7.45,25.28"/>
+        <lane id=":C_24_0" index="0" speed="20.12" length="23.47" width="3.30" shape="-15.29,6.07 -12.92,7.06 -6.34,14.65 -4.15,25.28"/>
+        <lane id=":C_24_1" index="1" speed="20.12" length="27.34" width="3.30" shape="-23.83,6.19 -15.40,9.53 -9.44,16.09 -7.45,25.28"/>
     </edge>
     <edge id=":dE_0" function="internal">
-        <lane id=":dE_0_0" index="0" speed="15.65" length="6.82" width="3.30" shape="32.16,17.63 30.14,17.68 28.76,17.83 27.39,18.08 25.40,18.43"/>
+        <lane id=":dE_0_0" index="0" speed="16.77" length="6.82" width="3.30" shape="32.16,17.63 30.14,17.68 28.76,17.83 27.39,18.08 25.40,18.43"/>
     </edge>
     <edge id=":dE_1" function="internal">
         <lane id=":dE_1_0" index="0" speed="20.12" length="7.05" width="3.30" shape="32.16,14.33 25.13,14.92"/>
@@ -99,7 +100,7 @@
         <lane id=":dE_1_4" index="4" speed="20.12" length="7.05" width="3.30" shape="32.16,1.13 25.13,1.72"/>
     </edge>
     <edge id=":dS_0" function="internal">
-        <lane id=":dS_0_0" index="0" speed="15.65" length="8.22" width="3.30" shape="1.12,-40.79 1.20,-38.36 1.45,-36.71 1.83,-35.08 2.35,-32.69"/>
+        <lane id=":dS_0_0" index="0" speed="16.77" length="8.22" width="3.30" shape="1.12,-40.79 1.20,-38.36 1.45,-36.71 1.83,-35.08 2.35,-32.69"/>
     </edge>
     <edge id=":dS_1" function="internal">
         <lane id=":dS_1_0" index="0" speed="20.12" length="8.13" width="3.30" shape="-2.18,-40.79 -1.48,-32.69"/>
@@ -109,7 +110,7 @@
         <lane id=":dS_1_4" index="4" speed="20.12" length="8.13" width="3.30" shape="-15.38,-40.79 -14.68,-32.69"/>
     </edge>
     <edge id=":dW_0" function="internal">
-        <lane id=":dW_0_0" index="0" speed="15.65" length="4.99" width="3.30" shape="-53.82,-12.02 -52.34,-12.04 -51.33,-12.12 -50.33,-12.25 -48.86,-12.45"/>
+        <lane id=":dW_0_0" index="0" speed="16.77" length="4.99" width="3.30" shape="-53.82,-12.02 -52.34,-12.04 -51.33,-12.12 -50.33,-12.25 -48.86,-12.45"/>
     </edge>
     <edge id=":dW_1" function="internal">
         <lane id=":dW_1_0" index="0" speed="20.12" length="4.97" width="3.30" shape="-53.82,-8.72 -48.86,-8.92"/>
@@ -119,7 +120,7 @@
         <lane id=":dW_1_4" index="4" speed="20.12" length="4.97" width="3.30" shape="-53.82,4.48 -48.86,4.28"/>
     </edge>
     <edge id=":mE_0" function="internal">
-        <lane id=":mE_0_0" index="0" speed="13.03" length="11.98" width="3.30" shape="11.47,-14.25 14.11,-12.65 16.50,-12.11 19.25,-12.15 22.94,-12.27"/>
+        <lane id=":mE_0_0" index="0" speed="16.77" length="11.98" width="3.30" shape="11.47,-14.25 14.11,-12.65 16.50,-12.11 19.25,-12.15 22.94,-12.27"/>
     </edge>
     <edge id=":mE_1" function="internal">
         <lane id=":mE_1_0" index="0" speed="20.12" length="12.12" width="3.30" shape="10.85,-9.83 22.94,-8.97"/>
@@ -127,7 +128,7 @@
         <lane id=":mE_1_2" index="2" speed="20.12" length="12.12" width="3.30" shape="10.85,-3.23 22.94,-2.37"/>
     </edge>
     <edge id=":mN_0" function="internal">
-        <lane id=":mN_0_0" index="0" speed="8.69" length="4.20" width="3.30" shape="3.00,36.00 2.33,37.04 1.95,37.82 1.78,38.66 1.74,39.89"/>
+        <lane id=":mN_0_0" index="0" speed="16.77" length="4.20" width="3.30" shape="3.00,36.00 2.33,37.04 1.95,37.82 1.78,38.66 1.74,39.89"/>
     </edge>
     <edge id=":mN_1" function="internal">
         <lane id=":mN_1_0" index="0" speed="20.12" length="5.13" width="3.30" shape="-0.85,34.83 -0.96,36.34 -1.20,37.36 -1.45,38.38 -1.56,39.89"/>
@@ -140,7 +141,7 @@
         <lane id=":mS_0_2" index="2" speed="20.12" length="6.21" width="3.30" shape="-18.74,-31.46 -18.61,-33.29 -18.32,-34.53 -18.03,-35.76 -17.90,-37.59"/>
     </edge>
     <edge id=":mS_3" function="internal">
-        <lane id=":mS_3_0" index="0" speed="15.65" length="5.73" width="3.30" shape="-29.02,-32.04 -28.46,-33.65 -28.08,-34.76 -27.87,-35.91 -27.80,-37.59"/>
+        <lane id=":mS_3_0" index="0" speed="16.77" length="5.73" width="3.30" shape="-29.02,-32.04 -28.46,-33.65 -28.08,-34.76 -27.87,-35.91 -27.80,-37.59"/>
     </edge>
 
     <edge id="E" from="dE" to="C" priority="-1" spreadType="center" shape="27.01,8.32 10.07,8.32">
@@ -162,7 +163,7 @@
         <lane id="EE_j_2" index="2" speed="20.12" length="0.78" width="3.30" shape="10.07,-3.23 10.85,-3.23"/>
     </edge>
     <edge id="E_slip" from="dE" to="mN" priority="-1" spreadType="center" shape="27.01,18.18 20.23,19.24 13.46,22.52 8.04,28.44 2.35,36.98">
-        <lane id="E_slip_0" index="0" speed="11.18" length="29.86" width="3.30" shape="25.40,18.43 20.23,19.24 13.46,22.52 8.04,28.44 3.00,36.00"/>
+        <lane id="E_slip_0" index="0" speed="13.41" length="29.86" width="3.30" shape="25.40,18.43 20.23,19.24 13.46,22.52 8.04,28.44 3.00,36.00"/>
     </edge>
     <edge id="E_up" from="nE" to="dE" priority="-1" spreadType="center" shape="77.14,9.38 27.01,9.38">
         <lane id="E_up_0" index="0" speed="20.12" length="44.98" width="3.30" shape="77.14,17.63 32.16,17.63"/>
@@ -210,7 +211,7 @@
         <lane id="SS_j_2" index="2" speed="20.12" length="11.65" width="3.30" shape="-18.74,-19.81 -18.74,-31.46"/>
     </edge>
     <edge id="S_slip" from="dS" to="mE" priority="-1" spreadType="center" shape="2.35,-32.69 3.98,-24.15 8.04,-16.92 14.81,-11.66 22.94,-10.61">
-        <lane id="S_slip_0" index="0" speed="11.18" length="21.33" width="3.30" shape="2.35,-32.69 3.98,-24.15 8.04,-16.92 11.47,-14.25"/>
+        <lane id="S_slip_0" index="0" speed="13.41" length="21.33" width="3.30" shape="2.35,-32.69 3.98,-24.15 8.04,-16.92 11.47,-14.25"/>
     </edge>
     <edge id="S_up" from="nS" to="dS" priority="-1" spreadType="center" shape="-7.13,-61.61 -7.13,-32.69">
         <lane id="S_up_0" index="0" speed="20.12" length="20.82" width="3.30" shape="1.12,-61.61 1.12,-40.79"/>
@@ -233,7 +234,7 @@
         <lane id="WW_2" index="2" speed="20.12" length="67.88" width="3.30" shape="-39.24,8.97 -107.12,8.97"/>
     </edge>
     <edge id="W_slip" from="dW" to="mS" priority="-1" spreadType="center" shape="-48.86,-12.45 -42.77,-13.23 -36.67,-16.26 -32.61,-20.86 -28.81,-32.69">
-        <lane id="W_slip_0" index="0" speed="11.18" length="30.83" width="3.30" shape="-48.86,-12.45 -42.77,-13.23 -36.67,-16.26 -32.61,-20.86 -29.02,-32.04"/>
+        <lane id="W_slip_0" index="0" speed="13.41" length="30.83" width="3.30" shape="-48.86,-12.45 -42.77,-13.23 -36.67,-16.26 -32.61,-20.86 -29.02,-32.04"/>
     </edge>
     <edge id="W_up" from="nW" to="dW" priority="-1" spreadType="center">
         <lane id="W_up_0" index="0" speed="20.12" length="53.30" width="3.30" shape="-107.12,-12.02 -53.82,-12.02"/>

@@ -17,16 +17,14 @@ Pipeline
 Every point keeps its real timestamp, so the simulation can be compared
 with the video at the same moment.
 
-Output: outputs/traffic_data.json (the previous file is kept as
-outputs/traffic_data_v1.json), outputs/tracks_boxes.json (detection boxes
-for the demo video) and results/vision_metrics.json.
+Output: outputs/traffic_data.json, outputs/tracks_boxes.json (detection
+boxes for the demo video) and results/vision_metrics.json.
 
 Usage: python src/vision/extract_tracks.py
 """
 
 import json
 import os
-import shutil
 import sys
 from collections import defaultdict
 
@@ -59,6 +57,9 @@ JUNCTION_DIST_M = 12.0
 # Third pass for queued cars that get a new ID after the tracker loses them
 STANDING_GAP_S = 6.0
 STANDING_DIST_M = 3.0
+# Fourth pass for cars lost while crossing the junction (about 45 m wide)
+CROSS_GAP_S = 4.0
+CROSS_DIST_M = 15.0
 
 
 def load_transform():
@@ -225,13 +226,16 @@ def smooth(xy, k=5):
     return np.c_[np.convolve(pad[:, 0], ker, 'valid'), np.convolve(pad[:, 1], ker, 'valid')]
 
 
-def stitch(tracks, max_gap=STITCH_GAP_S, max_dist=STITCH_DIST_M, only_starts_in=None, standing=False):
+def stitch(tracks, max_gap=STITCH_GAP_S, max_dist=STITCH_DIST_M, only_starts_in=None, standing=False,
+           min_cos=0.5, only_ends_in=None):
     """
     Greedy join of fragments: end of A -> start of B, by predicted position.
     only_starts_in: optional function(point) -> bool; if given, only tracks B
     whose start satisfies it are joined, and A and B must move in a similar
     direction.
     standing: only join when A ends standing still (queued car re-detected).
+    min_cos: minimum cosine between A's and B's directions (lower for turns).
+    only_ends_in: optional function(point) -> bool for where A must end.
     """
     items = sorted(tracks.items(), key=lambda kv: kv[1]['t'][0])
     merged = {tid: {'t': list(d['t']), 'm': list(map(tuple, d['m'])), 'box': list(d['box']),
@@ -251,6 +255,8 @@ def stitch(tracks, max_gap=STITCH_GAP_S, max_dist=STITCH_DIST_M, only_starts_in=
                 if np.linalg.norm(va) > 1.0:
                     continue
                 va = np.zeros(2)
+            if only_ends_in is not None and not only_ends_in(pa):
+                continue
             best, best_d = None, max_dist
             for b_id, b in merged.items():
                 if b_id == a_id:
@@ -264,7 +270,7 @@ def stitch(tracks, max_gap=STITCH_GAP_S, max_dist=STITCH_DIST_M, only_starts_in=
                     kb = min(len(b['m']) - 1, 10)
                     vb = (np.array(b['m'][kb]) - np.array(b['m'][0])) / max(b['t'][kb] - b['t'][0], 1e-6)
                     if np.linalg.norm(va) > 1 and np.linalg.norm(vb) > 1 and \
-                            np.dot(va, vb) / (np.linalg.norm(va) * np.linalg.norm(vb)) < 0.5:
+                            np.dot(va, vb) / (np.linalg.norm(va) * np.linalg.norm(vb)) < min_cos:
                         continue  # moving in a different direction
                     if (np.linalg.norm(va) > 3) != (np.linalg.norm(vb) > 3) and gap > 1.0:
                         continue  # one moving, one standing: likely different cars
@@ -388,6 +394,23 @@ def main():
     merged, joins_s = stitch(merged, STANDING_GAP_S, STANDING_DIST_M, standing=True)
     joins += joins_s
     print(f"Joined {joins_s} re-detected queued cars -> {len(merged)} tracks")
+    # cars lost while crossing the junction and re-detected on an exit road
+    center = junction.mean(axis=0)
+    exit_ids = {eid for leg in LEGS.values() for eid in leg['out']}
+
+    def near_junction(p, r=45.0):
+        return np.linalg.norm(np.array(p) - center) < r
+
+    def on_exit_near(p):
+        if not near_junction(p):
+            return False
+        c = net.getNeighboringEdges(float(p[0]), float(p[1]), 4.0)
+        return any(e.getID() in exit_ids for e, _ in c) or in_junction(p)
+
+    merged, joins_x = stitch(merged, CROSS_GAP_S, CROSS_DIST_M, only_starts_in=on_exit_near,
+                             min_cos=-0.2, only_ends_in=lambda p: near_junction(p, 35.0))
+    joins += joins_x
+    print(f"Joined {joins_x} cars re-detected after crossing the junction -> {len(merged)} tracks")
     out, boxes, dropped_short, no_od = [], [], 0, 0
     sx, ox, sy, oy = (vt['transform'][k] for k in ('sx', 'ox', 'sy', 'oy'))
     for tid, d in merged.items():
@@ -418,15 +441,13 @@ def main():
         'detections_by_source': det_sources,
         'raw_tracks': len(raw), 'duplicates_merged': dups, 'fragments_joined': joins, 'junction_fragments_joined': joins_j,
         'queued_redetections_joined': joins_s,
+        'junction_crossings_joined': joins_x,
         'dropped_short': dropped_short, 'dropped_no_od': no_od,
         'vehicles': len(out), 'standing_vehicles': int(sum(v['is_static'] for v in out)),
         'track_seconds_median': round(float(np.median(lengths)), 2),
         'track_seconds_p90': round(float(np.percentile(lengths, 90)), 2),
     }
     data_path = os.path.join(base_dir, 'outputs', 'traffic_data.json')
-    backup = os.path.join(base_dir, 'outputs', 'traffic_data_v1.json')
-    if os.path.exists(data_path) and not os.path.exists(backup):
-        shutil.copy(data_path, backup)
     with open(data_path, 'w') as f:
         json.dump(out, f)
     # detection boxes of the kept vehicles, used by render_demo.py so the demo

@@ -1,8 +1,11 @@
 """
 build_network.py
-Builds configs/intersection.net.xml from geometry measured on the drone video
-(outputs/background_median.png), in the same coordinate frame as
-configs/video_transform.yaml, so the network lines up with the video.
+Builds configs/intersection.net.xml from geometry measured on the drone video,
+in the same coordinate frame as configs/video_transform.yaml, so the network
+lines up with the video. The pixel coordinates below (lane edges, medians,
+islands, slip-lane curves) were measured by hand on
+outputs/background_median.png, a car-free median of 120 video frames that
+this script also writes, together with outputs/network_check.png.
 
 Layout (from the video):
   * Raised medians on all four legs (separate carriageways, no crossovers).
@@ -35,7 +38,7 @@ with open(os.path.join(base_dir, 'configs', 'video_transform.yaml')) as f:
 
 LANE_W = 3.3
 SPEED = 20.12  # 45 mph; median tracked speed is 17.7 m/s, 85th percentile 25.5 m/s
-SLIP_SPEED = 11.18  # 25 mph on the curved slip lanes
+SLIP_SPEED = 13.41  # 30 mph on the channelized slip lanes
 
 
 def m(px, py):
@@ -153,6 +156,45 @@ def write_inputs(d):
         f.write('</connections>\n')
 
 
+def background_median(video, out_png, n=120):
+    """Median of n frames across the video: a car-free view of the road used
+    to measure lanes, medians and islands (the pixel coordinates above)."""
+    import cv2
+    import numpy as np
+    cap = cv2.VideoCapture(video)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    frames = []
+    for i in np.linspace(0, total - 1, n).astype(int):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
+        ok, f = cap.read()
+        if ok:
+            frames.append(f)
+    bg = np.median(np.stack(frames), axis=0).astype(np.uint8)
+    cv2.imwrite(out_png, bg)
+    return bg
+
+
+def network_check(net_file, bg, out_png):
+    """Draw the built network over the background to check the fit by eye."""
+    import cv2
+    import numpy as np
+    import sumolib
+    P = lambda pts: np.c_[T['sx'] * np.array(pts)[:, 0] + T['ox'], T['sy'] * np.array(pts)[:, 1] + T['oy']].astype(np.int32)
+    net = sumolib.net.readNet(net_file, withInternal=True)
+    ov = bg.copy()
+    for node in net.getNodes():
+        if len(node.getShape()) > 2:
+            cv2.fillPoly(ov, [P(node.getShape())], (255, 0, 255))
+    for e in net.getEdges(withInternal=False):
+        for lane in e.getLanes():
+            cv2.polylines(ov, [P(lane.getShape())], False, (0, 0, 255), 18)
+    out = cv2.addWeighted(bg, 0.55, ov, 0.45, 0)
+    for e in net.getEdges(withInternal=True):
+        for lane in e.getLanes():
+            cv2.polylines(out, [P(lane.getShape())], False, (255, 255, 255), 1)
+    cv2.imwrite(out_png, out)
+
+
 def main():
     out = os.path.join(base_dir, 'configs', 'intersection.net.xml')
     with tempfile.TemporaryDirectory() as d:
@@ -164,10 +206,18 @@ def main():
                '--tls.default-type', 'static',
                '--no-turnarounds', 'true',
                '--junctions.corner-detail', '5',
+               # the slip-lane merges are short and curved in this simplified
+               # geometry; netconvert's curve-speed cap (about 4 m/s there) is
+               # far below what the video shows, so it is turned off
+               '--junctions.limit-turn-speed', '-1',
                '--offset.disable-normalization', 'true',
                '-o', out]
         subprocess.run(cmd, check=True)
     print(f"Saved {out}")
+    bg = background_median(os.path.join(base_dir, 'data', 'input.mp4'),
+                           os.path.join(base_dir, 'outputs', 'background_median.png'))
+    network_check(out, bg, os.path.join(base_dir, 'outputs', 'network_check.png'))
+    print("Saved outputs/background_median.png and outputs/network_check.png")
 
 
 if __name__ == "__main__":
