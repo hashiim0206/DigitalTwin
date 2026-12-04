@@ -23,6 +23,61 @@ metric, model, image and video is produced by the code from `data/input.mp4` on 
                     flow validation)        to the video)
 ```
 
+## About the project
+
+### Aim
+
+Traffic signals at most intersections run fixed timing plans. RL controllers can adapt the
+timing to traffic, but they are usually trained in simulations that do not match any real
+intersection, so it is unclear whether what they learn would work on a real road.
+
+This project builds the simulation from the real intersection instead: a **digital twin**
+created from video, and checked against that same video. The RL controller is then trained in
+the twin, with a reward that penalizes both delay and drifting away from what the real traffic
+did (the "digital-twin-in-the-loop" reward).
+
+Research question: *can a signal controller trained in a video-calibrated digital twin reduce
+delay while keeping the simulated traffic realistic?*
+
+### What has been done
+
+* **Vision**: three detectors (YOLOv8, YOLOv8 on the frame rotated 90°, background
+  subtraction) fused and limited to the road, ByteTrack tracking, and four passes that join
+  broken tracks. 439 vehicles with time-stamped trajectories, origins and destinations.
+* **Road network**: SUMO network built in the video's own coordinates: separate carriageways
+  with raised medians, left-turn lanes, slip lanes, and only the turns the real road allows.
+* **Signal plan**: measured from the video (stop-line crossings per movement), including the
+  protected east-west left turn.
+* **Digital twin**: every tracked vehicle enters SUMO through TraCI at its observed time,
+  lane, position and speed. In sync mode TraCI keeps each car on its track; when a car is no
+  longer observed, SUMO's driver model takes over.
+* **Calibration**: Optuna tunes SUMO's driver model (Krauss) within realistic ranges, checked
+  on random seeds not used for tuning.
+* **Accuracy report**: synced error, short-term forecasts against a keep-speed baseline, a
+  free run of the whole clip, and traffic-flow checks (GEH per movement, queues, speeds).
+* **RL controller**: Gymnasium environment, PPO agents with protected phases and yellow
+  intervals, a Delay-Only agent with the same training budget for comparison, and evaluation
+  against the observed signal plan on 10 seeds.
+* **Tooling**: one-command pipeline, dashboard, side-by-side demo video, SUMO GUI view,
+  Windows launchers and tests.
+
+### Project status
+
+| Part | Status |
+|---|---|
+| Vision, network, signal plan, twin, calibration, accuracy report, demo, dashboard | Done and runnable |
+| Twin accuracy: synced placement, total flow through the junction | Good (section 5) |
+| Twin accuracy: forecasts, free run, per-movement counts, speeds | Needs better detection |
+| RL training and comparison | Code ready and tested; full training runs not done yet |
+| Detector fine-tuned on aerial video | Script ready (`finetune_detector.py`); needs a GPU |
+
+### Publication
+
+An earlier version of this project was presented at ASCE ICTD 2026 with
+Dr. Rodrigo Mesa-Arango. That version's code is kept in the git history under the tag
+`v1-ictd2026`. This version rebuilds the pipeline so every result is produced and measured by
+the code; its numbers replace the earlier ones.
+
 ---
 
 ## 1. Run it (Windows)
@@ -98,6 +153,7 @@ Options: `--from <step>` restarts from a step, `--only <steps>` runs selected st
 │   ├── evaluate_twin.py         # accuracy and traffic-flow report
 │   ├── view_in_sumo.py          # SUMO GUI over the video background
 │   ├── render_demo.py           # side-by-side demo video
+│   ├── launch_dashboard.py      # starts the dashboard on a free port and opens the browser
 │   └── app.py                   # Streamlit dashboard (reads result files only)
 ├── tests/test_env.py            # 7 checks of the environment (run after the pipeline)
 └── outputs/, results/           # created by the pipeline, empty in the repository
@@ -170,12 +226,13 @@ Design details, every known limitation and the reasoning behind each choice are 
 | Pipeline stopped part way | Fix the error shown, then run `2b_resume_pipeline.bat`. |
 | Demo video does not play in the browser | Optional: `winget install ffmpeg`, then rerun `run_pipeline.py --only demo` for an H.264 video. |
 | Dashboard tab says "Not generated yet" | Run the command shown in that tab. |
+| `Port 8501 is not available` | A dashboard is already running; open http://localhost:8501. `4_dashboard.bat` now picks the next free port by itself. |
 | `rtree not available` warning | Harmless. |
 
-## Publication
+## Data credit
 
-Earlier version presented at ASCE ICTD 2026 with Dr. Rodrigo Mesa-Arango. That version's code
-is in the git history (tag `v1-ictd2026`); its numbers are not current results.
+`data/input.mp4` is a third-party drone video from YouTube (it carries a clideo.com watermark).
+Credit the source when showing results publicly, or replace it with project-owned footage.
 
 ## License
 
