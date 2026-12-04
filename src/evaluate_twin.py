@@ -146,6 +146,8 @@ def video_flow(env):
     reach = {a: np.zeros(int(VIDEO_SECONDS)) for a in STOP_PX}
     for ev in env.traffic_data:
         vid = f"v_{ev['id']}"
+        if vid not in env.real_trajectories:  # merged into the car it continues
+            continue
         xy = env.real_trajectories[vid][1]
         first, last = env._leg_of_point(xy[0]), env._leg_of_point(xy[-1])
         on_approach_end = last is not None and last[0] == 'in' and last[2] not in SLIP_EDGES
@@ -265,7 +267,8 @@ def main():
         synced += se
         free += free_run(env, s)
     flow = flow_report(env)
-    n_tracked, n_sim = len(env.traffic_data), len(env.insertions)
+    n_tracked = len(env.traffic_data)
+    n_sim = len(env.insertions) + len(env.parent)  # linked re-detections are simulated by their parent car
     env.close()
 
     report = {
@@ -276,6 +279,7 @@ def main():
         'free_run_56s': summarize(free),
         'flow': flow,
         'coverage': {'tracked_vehicles': n_tracked, 'simulated_vehicles': n_sim,
+                     'linked_redetections': len(env.parent),
                      'tracked_vehicles_simulated_pct': round(100.0 * n_sim / max(n_tracked, 1), 1)},
         'seeds': SEEDS,
     }

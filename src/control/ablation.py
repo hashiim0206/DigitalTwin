@@ -20,8 +20,9 @@ from trainer import train_agent
 
 
 def main():
-    fast = '--fast' in sys.argv
-    config_path = os.path.join(base_dir, 'experiments', 'rl_config_fast.yaml' if fast else 'rl_config.yaml')
+    quick, fast = '--quick' in sys.argv, '--fast' in sys.argv
+    config_path = os.path.join(base_dir, 'experiments', 'rl_config_quick.yaml' if quick
+                               else 'rl_config_fast.yaml' if fast else 'rl_config.yaml')
     with open(config_path) as f:
         cfg = yaml.safe_load(f)
     ab, ev = cfg.get('ablation', {}), cfg.get('evaluation', {})

@@ -113,6 +113,9 @@ class SumoDTEnv(gym.Env):
         self.w_delay = float(self.config.get('w_delay', 1.0))
         self.w_fidelity = float(self.config.get('w_fidelity', 1.0) if w_fidelity is None else w_fidelity)
         self.insert_at_observed = bool(self.config.get('insert_at_observed', True))
+        # Link exit-road re-detections to the car they continue. Tested: twin
+        # speed +1 m/s but forecasts about 4 points worse, so off by default.
+        self.link_redetections = bool(self.config.get('link_redetections', False))
         self.fixed_time = self.config.get('fixed_time', 'observed')
         self.net_file = os.path.join(base_dir, self.config.get('network', DEFAULT_NET))
         self.control_signals = control_signals
@@ -192,6 +195,10 @@ class SumoDTEnv(gym.Env):
         self.lost_timeout = 2.0  # s; in sync mode, remove cars not seen for this long
         self.fill_gaps = True    # in sync mode, fill queue gaps with placeholders
         self.remove_overlaps = False  # tested: slightly lowers forecast accuracy (62% vs 65%)
+        self.reidentify = True        # replace a lost twin car when its car is re-detected
+        self.reid_radius_m = 12.0
+        self.reid_max_gap_s = 8.0
+        self.reidentified = 0
         self.overlap_ahead_m = 6.0  # unobserved car this close ahead of an observed one is removed
         self._ph_counter = itertools.count()
         self.placeholders = 0
@@ -210,6 +217,7 @@ class SumoDTEnv(gym.Env):
         return np.c_[sx * xy[:, 0] + ox, sy * xy[:, 1] + oy]
 
     def _reset_counters(self):
+        self.reidentified = 0
         self.queue_log = []
         self._ins_idx = 0
         self.failed_insertions = 0
@@ -324,8 +332,44 @@ class SumoDTEnv(gym.Env):
         return min(v, 25.0) if v is not None else 0.0
 
     def twin_of(self, vid):
-        """Simulated vehicle id for a tracked vehicle id (one to one)."""
+        """Simulated vehicle id for a tracked vehicle id. A track that is a
+        re-detection of a car already in the twin maps to that car."""
+        while vid in self.parent:
+            vid = self.parent[vid]
         return vid
+
+    def _link_to_parent(self, vid, ev, plan):
+        """
+        A track that first appears on an exit road or inside the junction after
+        the clip has started is usually a car the tracker lost while crossing.
+        Link it to the approach-road car it continues: a car already planned
+        whose track ended 0 to 6 s earlier, within 40 m, heading for the same
+        exit. Its points are merged into that car's real trajectory, so the
+        twin simulates the car once and compares it against the whole track.
+        """
+        t0 = self.real_times[vid][0]
+        p0 = self.real_trajectories[vid][1][0]
+        best, best_d = None, 40.0
+        for depart, pid, route, *_ in plan:
+            pid = self.twin_of(pid)
+            if self._edge_leg.get(route[-1], (None, None))[1] != ev['dest']:
+                continue
+            pt = self.real_times[pid]
+            gap = t0 - pt[-1]
+            if not (0.0 <= gap <= 6.0):
+                continue
+            d = float(np.linalg.norm(self.real_trajectories[pid][1][-1] - p0))
+            if d < best_d:
+                best, best_d = pid, d
+        if best is None:
+            return False
+        self.parent[vid] = best
+        dep, xy = self.real_trajectories[best]
+        self.real_trajectories[best] = (dep, np.vstack([xy, self.real_trajectories[vid][1]]))
+        self.real_times[best] = np.concatenate([self.real_times[best], self.real_times[vid]])
+        del self.real_trajectories[vid]
+        del self.real_times[vid]
+        return True
 
     def _lanes_near(self, x, y, max_dist=2.5):
         out = []
@@ -385,7 +429,9 @@ class SumoDTEnv(gym.Env):
         Every vehicle starts at the speed it had when first seen (standing
         queued cars start at 0).
         """
-        plan, stats = [], dict(on_road=0, dest_from_lane=0, on_exit=0, in_junction=0, fallback=0, skipped=0)
+        plan, stats = [], dict(on_road=0, dest_from_lane=0, linked_to_parent=0, on_exit=0, in_junction=0,
+                                fallback=0, skipped=0)
+        self.parent = {}
         self.fragments = set()  # kept for compatibility; nothing is skipped
         for ev in self.traffic_data:
             vid = f"v_{ev['id']}"
@@ -419,6 +465,10 @@ class SumoDTEnv(gym.Env):
                             entry = (route, str(lane.getIndex()), min(pos, lane.getLength() - 1.0), speed)
                             stats['dest_from_lane' if k else 'on_road'] += 1
                             break
+                elif self.link_redetections and (exits or not cands) and depart > 2.0 \
+                        and self._link_to_parent(vid, ev, plan):
+                    stats['linked_to_parent'] += 1
+                    continue
                 elif exits:
                     lane, _, pos = min(exits, key=lambda c: c[1])
                     road = lane.getEdge().getID()
@@ -458,6 +508,44 @@ class SumoDTEnv(gym.Env):
                     f'length="4.8" maxSpeed="70" lcStrategic="5" lcAssertive="3" lcCooperative="1"/>\n')
             f.write('</routes>\n')
 
+    def _replace_stale_copy(self, vid, t):
+        """
+        Re-identification: the tracker often loses a car and later picks it
+        up under a new ID. If a twin car whose real track has already ended
+        is close to where the new track starts and heads the same way, it is
+        the same physical car, so the old copy is removed before the new one
+        is added. Without this, the twin fills up with duplicate cars.
+        """
+        times, xy = self.real_times[vid], self.real_trajectories[vid][1]
+        k = self.real_index(vid, t, tol=1.0)
+        if k is None:
+            k = 0
+        p = xy[k]
+        j = min(k + 10, len(xy) - 1)
+        d_new = xy[j] - xy[max(j - 10, 0)]
+        best, best_d = None, self.reid_radius_m
+        for other in self.conn.vehicle.getIDList():
+            ot = self.real_times.get(other)
+            if ot is None or t <= ot[-1] + 0.2 or t > ot[-1] + self.reid_max_gap_s:
+                continue  # still observed, never observed, or lost too long ago
+            q = np.array(self.conn.vehicle.getPosition(other))
+            dist = float(np.linalg.norm(q - p))
+            if dist >= best_d:
+                continue
+            if np.linalg.norm(d_new) > 1.0:
+                a = np.radians(self.conn.vehicle.getAngle(other))
+                heading = np.array([np.sin(a), np.cos(a)])
+                if self.conn.vehicle.getSpeed(other) > 1.0 and \
+                        np.dot(heading, d_new) / np.linalg.norm(d_new) < 0.3:
+                    continue  # moving another way
+            best, best_d = other, dist
+        if best is not None:
+            try:
+                self.conn.vehicle.remove(best)
+                self.reidentified += 1
+            except traci.TraCIException:
+                pass
+
     def _insert_due(self, t_next):
         """
         Add, through TraCI, every real vehicle whose entry time falls before
@@ -473,6 +561,8 @@ class SumoDTEnv(gym.Env):
                 v = 0.0
             lane_len = self.net.getEdge(route[0]).getLanes()[0].getLength()
             pos_in = min(pos + v * max(t_next - depart, 0.0), lane_len - 0.5)
+            if self.reidentify:
+                self._replace_stale_copy(vid, t_next)
             try:
                 self.conn.route.add(f"r_{vid}", route)
                 self.conn.vehicle.add(vid, f"r_{vid}", typeID="car", depart="now", departLane=lane,

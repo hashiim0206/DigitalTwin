@@ -42,6 +42,8 @@ def crossing_times(env):
         if turn is None:
             continue
         vid = f"v_{ev['id']}"
+        if vid not in env.real_trajectories:  # merged into the car it continues
+            continue
         xy = env.real_trajectories[vid][1]
         axis, px, sgn = STOP_PX[ev['origin']]
         a = 0 if axis == 'x' else 1

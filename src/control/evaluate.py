@@ -73,15 +73,15 @@ def load_model(*paths):
 
 
 def main():
-    fast = '--fast' in sys.argv
-    cfg_name = 'rl_config_fast.yaml' if fast else 'rl_config.yaml'
+    quick, fast = '--quick' in sys.argv, '--fast' in sys.argv
+    cfg_name = 'rl_config_quick.yaml' if quick else 'rl_config_fast.yaml' if fast else 'rl_config.yaml'
     config_path = os.path.join(base_dir, 'experiments', cfg_name)
     with open(config_path) as f:
         ev = yaml.safe_load(f).get('evaluation', {})
     rng = np.random.default_rng(ev.get('seed', 1234))
     seeds = [int(s) for s in rng.integers(0, 2**31 - 1, size=ev.get('episodes', 10))]
 
-    sfx = '_fast' if fast else ''
+    sfx = '_quick' if quick else '_fast' if fast else ''
     logs = os.path.join(base_dir, 'outputs')
     strategies = [
         ("Observed Signal (fixed-time)", None, False),

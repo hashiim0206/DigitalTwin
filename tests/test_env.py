@@ -9,7 +9,13 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'control'))
 
-pytestmark = pytest.mark.skipif(shutil.which("sumo") is None, reason="SUMO not installed")
+BASE = os.path.join(os.path.dirname(__file__), '..')
+NEEDED = ['outputs/traffic_data.json', 'configs/intersection.net.xml', 'configs/observed_signal.yaml']
+pytestmark = [
+    pytest.mark.skipif(shutil.which("sumo") is None, reason="SUMO not installed"),
+    pytest.mark.skipif(not all(os.path.exists(os.path.join(BASE, f)) for f in NEEDED),
+                       reason="run `python run_pipeline.py --only transform vision network signal` first"),
+]
 
 
 def run(env, seed, action=1):

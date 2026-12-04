@@ -1,0 +1,57 @@
+# rl_config_quick.yaml
+# About 15 minutes per agent: checks that training works end to end.
+# Too short for conclusions; use --fast or the full config for results.
+
+agent:
+  algorithm: "PPO"
+  total_timesteps: 12000
+  learning_rate: 0.0003
+  n_steps: 256
+  batch_size: 32
+  n_epochs: 5
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.01
+  net_arch: [128, 128]
+  seed: 0
+  eval_freq: 3000
+  eval_episodes: 3
+
+environment:
+  max_steps: 60
+  action_step: 5.0
+  yellow_time: 3.0
+  w_delay: 1.0
+  w_fidelity: 1.0       # weight on position error (m) vs the real video vehicles
+  insert_at_observed: true  # start vehicles where they were first seen in the video
+  network: configs/intersection.net.xml
+  fixed_time: observed      # baseline = signal timing estimated from the video
+
+environment_baseline:
+  max_steps: 60
+  action_step: 5.0
+  yellow_time: 3.0
+  w_delay: 1.0
+  w_fidelity: 0.0
+  insert_at_observed: true
+  network: configs/intersection.net.xml
+  fixed_time: observed
+
+predictor:
+  enabled: true
+  weights: models/queue_predictor.pt
+  history_ticks: 10
+  horizon_ticks: 30
+  hidden: 32
+  train_episodes: 200
+  epochs: 60
+  seed: 0
+
+evaluation:
+  episodes: 10
+  seed: 1234
+
+ablation:
+  weights: [0.0, 0.25, 0.5, 1.0, 2.0]
+  train_timesteps: 3000

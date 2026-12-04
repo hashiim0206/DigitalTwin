@@ -1,8 +1,8 @@
 """
 fit_video_transform.py
 Fits the SUMO-meters -> video-pixels transform from the landmarks in
-configs/video_transform.yaml and writes the result back. Also saves an
-overlay image (outputs/transform_check.png) to check the fit by eye.
+configs/video_transform.yaml and writes the result back. Once the network
+exists, it also saves an overlay image (outputs/transform_check.png).
 
 Usage: python src/calibration/fit_video_transform.py
 """
@@ -39,8 +39,9 @@ def main():
     cap = cv2.VideoCapture(os.path.join(base_dir, cfg['video']['path']))
     cap.set(cv2.CAP_PROP_POS_FRAMES, 300)
     ok, frame = cap.read()
-    if ok:
-        net = sumolib.net.readNet(os.path.join(base_dir, 'configs', 'intersection.net.xml'))
+    net_file = os.path.join(base_dir, 'configs', 'intersection.net.xml')
+    if ok and os.path.exists(net_file):  # overlay check once the network has been built
+        net = sumolib.net.readNet(net_file)
         for e in net.getEdges():
             for lane in e.getLanes():
                 s = np.array(lane.getShape())

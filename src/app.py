@@ -166,7 +166,7 @@ with tabs[5]:
     if os.path.exists(ab):
         st.subheader("Fidelity weight sweep")
         st.dataframe(pd.read_csv(ab), use_container_width=True, hide_index=True)
-    for log in ['rl_logs', 'rl_logs_fast']:
+    for log in ['rl_logs', 'rl_logs_fast', 'rl_logs_quick']:
         npz = os.path.join(OUT, log, 'evaluations.npz')
         if os.path.exists(npz):
             d = np.load(npz)

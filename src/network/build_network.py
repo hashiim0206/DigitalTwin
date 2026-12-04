@@ -146,7 +146,10 @@ def write_inputs(d):
         f.write('<edges>\n')
         for eid, (a, b, n, pts) in EDGES.items():
             sp = SLIP_SPEED if eid.endswith('_slip') else SPEED
-            f.write(f'  <edge id="{eid}" from="{a}" to="{b}" numLanes="{n}" speed="{sp}" '
+            # main roads have priority over the slip lanes at the merges
+            # (otherwise SUMO's right-before-left rule makes the main road yield)
+            prio = 1 if eid.endswith('_slip') else 3
+            f.write(f'  <edge id="{eid}" from="{a}" to="{b}" numLanes="{n}" speed="{sp}" priority="{prio}" '
                     f'width="{LANE_W}" spreadType="center" shape="{shape(*pts)}"/>\n')
         f.write('</edges>\n')
     with open(os.path.join(d, 'n.con.xml'), 'w') as f:
