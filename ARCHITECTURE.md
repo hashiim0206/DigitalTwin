@@ -38,7 +38,7 @@ the same vehicles in the real video.
 
 ## 4. Reading the results
 
-Run `python run_pipeline.py`, then open the dashboard (`streamlit run src/app.py`). The
+Run `python run_pipeline.py`, then open the dashboard (`python src/launch_dashboard.py`). The
 accuracy report separates three questions:
 
 1. **Synced:** does the twin place each observed car correctly on the road network?

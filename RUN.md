@@ -51,7 +51,7 @@ pytest tests                      # expected: 7 passed
 | What | Command or file |
 |---|---|
 | SUMO GUI, twin driving over the real intersection | `python src/view_in_sumo.py` (add `--free-run` for pure simulation) |
-| Dashboard with every result | `streamlit run src/app.py`, then open http://localhost:8501 |
+| Dashboard with every result | `python src/launch_dashboard.py` (opens the browser) |
 | Side-by-side demo video | `outputs/demo.mp4` |
 | Network over the video | `outputs/network_check.png` |
 | All numbers | `results/*.json` |
