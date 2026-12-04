@@ -57,21 +57,28 @@ def observed_now(env):
 
 
 def forecast_run(env, seed):
-    """Sync, then every 5 s forecast 3 s and 5 s ahead and compare."""
-    env.reset(seed=seed)
-    env.sync_mode = True
-    state = os.path.join(env._tmp_dir, 'forecast_state.xml')
+    """
+    Synced error over the whole clip, then, every 5 s, a forecast: the twin is
+    synced to the video up to t0, then runs on its own and is compared with the
+    real cars 3 s and 5 s later. Each forecast starts from a fresh replay up to
+    t0 (no state save/reload, which is not reliable on every platform).
+    """
     res = {h: {'twin': [], 'baseline': []} for h in HORIZONS}
     synced_err = []
+    env.reset(seed=seed)
+    env.sync_mode = True
+    while env.curr_time < VIDEO_SECONDS - 1e-9:
+        env._advance(1.0, dict(M0))
+        for vid, k in observed_now(env).items():
+            synced_err.append(np.linalg.norm(env.real_trajectories[vid][1][k] - env.conn.vehicle.getPosition(vid)))
+
     t0 = FORECAST_EVERY
     while t0 + max(HORIZONS) <= VIDEO_SECONDS:
+        env.reset(seed=seed)
+        env.sync_mode = True
         while env.curr_time < t0 - 1e-9:
             env._advance(1.0, dict(M0))
-            for vid, k in observed_now(env).items():
-                synced_err.append(np.linalg.norm(env.real_trajectories[vid][1][k] - env.conn.vehicle.getPosition(vid)))
-        start = observed_now(env)  # cars seen at t0
-        start_state = {vid: (env.real_trajectories[vid][1][k], env.real_speed(vid, k), k) for vid, k in start.items()}
-        env.save_state(state)
+        start_state = {vid: (env.real_trajectories[vid][1][k], k) for vid, k in observed_now(env).items()}
         env.sync_mode = False
         for vid in list(env._synced):
             env.conn.vehicle.setSpeed(vid, -1)
@@ -79,7 +86,7 @@ def forecast_run(env, seed):
         for h in HORIZONS:
             env._advance(t0 + h - env.curr_time, dict(M0))
             active = set(env.conn.vehicle.getIDList())
-            for vid, (p0, v0, k0) in start_state.items():
+            for vid, (p0, k0) in start_state.items():
                 k = env.real_index(vid, env.curr_time)
                 if k is None:
                     continue
@@ -89,15 +96,14 @@ def forecast_run(env, seed):
                     res[h]['twin'].append(np.linalg.norm(p_true - np.array(env.conn.vehicle.getPosition(vid))))
                 else:
                     res[h]['twin'].append(np.inf)
-                # baseline: keep current velocity
-                j = min(k0 + 10, len(real) - 1)
-                i = max(j - 20, 0)
-                dt = env.real_times[vid][j] - env.real_times[vid][i]
-                vel = (real[j] - real[i]) / dt if dt > 0.1 else np.zeros(2)
+                # baseline: each car keeps its current velocity
+                jj = min(k0 + 10, len(real) - 1)
+                ii = max(jj - 20, 0)
+                dt = env.real_times[vid][jj] - env.real_times[vid][ii]
+                vel = (real[jj] - real[ii]) / dt if dt > 0.1 else np.zeros(2)
                 res[h]['baseline'].append(np.linalg.norm(p_true - (p0 + vel * h)))
-        env.load_state(state)
-        env.sync_mode = True
         t0 += FORECAST_EVERY
+    env.sync_mode = False
     return res, synced_err
 
 

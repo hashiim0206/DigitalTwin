@@ -5,6 +5,9 @@ REM For results use --fast (about 3 h per agent): edit QUICK below to --fast.
 set QUICK=--quick
 cd /d "%~dp0.."
 call venv\Scripts\activate.bat || (echo Run 1_setup.bat first & pause & exit /b 1)
+REM Use the project's own SUMO (installed in venv), not another SUMO install
+set PYTHONPATH=
+for /f "delims=" %%i in ('python -c "import sumo; print(sumo.SUMO_HOME)" 2^>nul') do set SUMO_HOME=%%i
 python src\control\train.py %QUICK% || goto :error
 python src\control\train_baseline.py %QUICK% || goto :error
 python src\control\evaluate.py %QUICK% || goto :error

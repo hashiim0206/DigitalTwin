@@ -5,7 +5,7 @@ Everything the project shows (network, signal plan, metrics, models, demo video,
 dashboard) is created by these commands; nothing is pre-generated.
 
 **Windows shortcut:** the `windows\` folder has double-click launchers that run the same
-commands: `1_setup.bat`, `2_run_pipeline.bat`, `3_view_in_sumo.bat`, `4_dashboard.bat`,
+commands: `1_setup.bat`, `2_run_pipeline.bat` (`2b_resume_pipeline.bat` to continue), `3_view_in_sumo.bat`, `4_dashboard.bat`,
 `5_train_quick.bat`.
 
 ## 1. One-time setup (about 10 minutes)
