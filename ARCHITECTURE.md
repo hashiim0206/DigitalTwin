@@ -2,7 +2,7 @@
 
 Technical reference explaining what the system does, how it
 is put together, where each decision lives in the code, what is known to be weak, and what to
-work on next. Setup and run steps are in [RUN_IN_ANTIGRAVITY.md](RUN_IN_ANTIGRAVITY.md).
+work on next. Setup and run steps are in [RUN.md](RUN.md).
 
 ## 1. Goal
 
@@ -62,7 +62,12 @@ accuracy report separates three questions:
    that. More footage (several cycles, other times of day) is needed for a robust twin.
 4. **Hand-measured geometry** from a 480p frame. Satellite imagery or a site survey would
    improve lane positions and turn assignments.
-5. **RL episodes are 60 s** (the clip length), 12 decisions each, so RL comparisons need many
+5. **What the SUMO view shows.** A car appears in SUMO where the detector first finds it,
+   which is often mid-road (the car was missed near the frame edge, or its track broke and
+   restarted). When a track is lost, SUMO's driver model takes the car over, and some of these
+   cars stop in the junction or behind a queue that has already moved in the video. Both come
+   from detection gaps, not from the simulator; better detection (item 1) reduces both.
+6. **RL episodes are 60 s** (the clip length), 12 decisions each, so RL comparisons need many
    seeds and longer training (`--fast` or full) before drawing conclusions.
 
 ## 6. Suggested next steps
@@ -76,5 +81,5 @@ accuracy report separates three questions:
 
 ## 7. History
 
-`legacy/` contains the previous pipeline (used for the ASCE ICTD 2026 paper) and a README
-listing its known problems, all fixed in the current code. Its numbers are not current results.
+The previous pipeline (used for the ASCE ICTD 2026 paper) is in the git history, before this
+version. Its numbers are not current results.

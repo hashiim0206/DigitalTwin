@@ -20,7 +20,7 @@ reinforcement learning (RL) traffic signal controller.
                     flow validation)        to the video)
 ```
 
-* **Getting started:** [RUN_IN_ANTIGRAVITY.md](RUN_IN_ANTIGRAVITY.md) (setup and one-command run)
+* **Getting started:** [RUN.md](RUN.md) (on Windows: double-click the files in `windows\` in order)
 * **Taking over the project:** [ARCHITECTURE.md](ARCHITECTURE.md) (design, file map, limitations, next steps)
 
 Nothing in `outputs/` or `results/` is committed. Every network, signal plan, parameter set,
@@ -32,7 +32,7 @@ metric, model, image and video is produced by the code from `data/input.mp4`.
 
 ```bash
 pip install -r requirements.txt
-python run_pipeline.py            # builds the twin and writes all results (about 15 to 25 min)
+python run_pipeline.py            # builds the twin and writes all results (about 20 to 30 min)
 python src/view_in_sumo.py        # watch the twin in the SUMO GUI over the video background
 streamlit run src/app.py          # dashboard with every result
 ```
@@ -52,7 +52,7 @@ streamlit run src/app.py          # dashboard with every result
 
 `python run_pipeline.py --from <step>` restarts from a step; `--only <steps>` runs selected steps.
 
-RL training and evaluation are run separately (see RUN_IN_ANTIGRAVITY.md):
+RL training and evaluation are run separately (see RUN.md):
 
 ```bash
 python src/control/train.py --quick           # Digital-Twin agent
@@ -104,8 +104,8 @@ DigitalTwin/
 │   ├── render_demo.py           # side-by-side demo video
 │   └── app.py                   # Streamlit dashboard
 ├── tests/test_env.py
-├── outputs/, results/           # created by the pipeline (empty in the repository)
-└── legacy/                      # previous pipeline code, kept for reference only
+├── windows/                     # double-click launchers (setup, run, SUMO view, dashboard, training)
+└── outputs/, results/           # created by the pipeline (empty in the repository)
 ```
 
 ## License
