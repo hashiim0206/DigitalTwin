@@ -4,13 +4,17 @@ All commands run in the Antigravity terminal from the project folder.
 Everything the project shows (network, signal plan, metrics, models, demo video,
 dashboard) is created by these commands; nothing is pre-generated.
 
+**Windows shortcut:** the `windows\` folder has double-click launchers that run the same
+commands: `1_setup.bat`, `2_run_pipeline.bat`, `3_view_in_sumo.bat`, `4_dashboard.bat`,
+`5_train_quick.bat`.
+
 ## 1. One-time setup (about 10 minutes)
 
 ```bash
 python -m venv venv
 venv\Scripts\activate             # Windows (Mac/Linux: source venv/bin/activate)
 pip install -r requirements.txt   # includes SUMO (eclipse-sumo)
-winget install ffmpeg             # only for the demo video (Mac: brew install ffmpeg)
+winget install ffmpeg             # optional: H.264 demo video (without it, OpenCV is used)
 ```
 
 Close and reopen the terminal after installing, so `sumo` and `ffmpeg` are on the PATH,

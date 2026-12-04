@@ -17,12 +17,13 @@ Usage:
   python src/render_demo.py --seconds 10      # quick preview
   python src/render_demo.py --model outputs/rl_logs/best_model.zip   # RL signals
 
-Requires ffmpeg on PATH.
+Uses ffmpeg (H.264) if installed, otherwise OpenCV.
 """
 
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections import deque
@@ -48,6 +49,36 @@ def vid_color(i):
     rng = np.random.default_rng(int(i) * 7919)
     c = rng.integers(90, 255, 3)
     return int(c[0]), int(c[1]), int(c[2])
+
+
+class VideoOut:
+    """H.264 through ffmpeg when it is installed (plays everywhere), otherwise
+    OpenCV's MPEG-4 writer."""
+
+    def __init__(self, path, w, h, fps):
+        self.ff = None
+        if shutil.which('ffmpeg'):
+            self.ff = subprocess.Popen([
+                'ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24',
+                '-s', f'{w}x{h}', '-r', str(fps), '-i', '-',
+                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+                '-movflags', '+faststart', path], stdin=subprocess.PIPE)
+        else:
+            print("ffmpeg not found: writing the video with OpenCV (mp4v)")
+            self.cv = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*'mp4v'), fps, (w, h))
+
+    def write(self, frame):
+        if self.ff:
+            self.ff.stdin.write(frame.tobytes())
+        else:
+            self.cv.write(frame)
+
+    def close(self):
+        if self.ff:
+            self.ff.stdin.close()
+            self.ff.wait()
+        else:
+            self.cv.release()
 
 
 def label(img, text, org, scale=0.55, color=TEXT, thick=1):
@@ -130,11 +161,7 @@ def main():
 
     canvas_w, canvas_h = 2 * W, H + HEADER + FOOTER
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
-    ff = subprocess.Popen([
-        'ffmpeg', '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'bgr24',
-        '-s', f'{canvas_w}x{canvas_h}', '-r', str(OUT_FPS), '-i', '-',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
-        '-movflags', '+faststart', args.out], stdin=subprocess.PIPE)
+    writer = VideoOut(args.out, canvas_w, canvas_h, OUT_FPS)
 
     m = {k: 0.0 for k in ('delay', 'fidelity', 'path_dev', 'arrived', 'ticks')}
     trails = {}
@@ -231,14 +258,13 @@ def main():
             f3 = acc['forecast']['3s']['twin']
             label(canvas, f"3 s forecast: {f3['within_10m_pct']}% within 10 m", (W + 470, y), 0.5, MUTED)
 
-        ff.stdin.write(canvas.tobytes())
+        writer.write(canvas)
         out_idx += 1
         if out_idx % 300 == 0:
             print(f"  {t:5.1f} s rendered", flush=True)
         frame_idx += 1
 
-    ff.stdin.close()
-    ff.wait()
+    writer.close()
     env.close()
     print(f"Saved {args.out} ({out_idx} frames, {out_idx / OUT_FPS:.1f} s)")
 
