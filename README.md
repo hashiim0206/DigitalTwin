@@ -42,8 +42,8 @@ streamlit run src/app.py          # dashboard with every result
 | Step | Script | Produces |
 |---|---|---|
 | transform | `src/calibration/fit_video_transform.py` | `configs/video_transform.yaml` (SUMO meters <-> video pixels) |
-| vision | `src/vision/extract_tracks.py` | `outputs/traffic_data.json`, `outputs/tracks_boxes.json`, `results/vision_metrics.json` |
 | network | `src/network/build_network.py` | `configs/intersection.net.xml`, `outputs/background_median.png`, `outputs/network_check.png` |
+| vision | `src/vision/extract_tracks.py` | `outputs/traffic_data.json`, `outputs/tracks_boxes.json`, `results/vision_metrics.json` |
 | signal | `src/calibration/estimate_signal.py` | `configs/observed_signal.yaml` |
 | calibrate | `src/calibration/calibrate_twin.py` | `outputs/best_params.json`, `results/calibration_metrics.json` |
 | accuracy | `src/evaluate_twin.py` | `results/twin_accuracy.json` |

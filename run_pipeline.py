@@ -4,8 +4,8 @@ Runs the whole digital twin pipeline in order, so every number and video in
 the README can be reproduced from the repository.
 
   0. transform   src/calibration/fit_video_transform.py  video <-> SUMO frame
-  1. vision      src/vision/extract_tracks.py      trajectories + boxes
-  2. network     src/network/build_network.py      SUMO network
+  1. network     src/network/build_network.py      SUMO network (needed by vision)
+  2. vision      src/vision/extract_tracks.py      trajectories + boxes
   3. signal      src/calibration/estimate_signal.py
   4. calibrate   src/calibration/calibrate_twin.py driver parameters
   5. accuracy    src/evaluate_twin.py              results/twin_accuracy.json
@@ -26,8 +26,8 @@ import time
 
 STEPS = [
     ('transform', ['src/calibration/fit_video_transform.py']),
-    ('vision', ['src/vision/extract_tracks.py']),
     ('network', ['src/network/build_network.py']),
+    ('vision', ['src/vision/extract_tracks.py']),
     ('signal', ['src/calibration/estimate_signal.py']),
     ('calibrate', ['src/calibration/calibrate_twin.py', '--trials', '50']),
     ('accuracy', ['src/evaluate_twin.py']),
