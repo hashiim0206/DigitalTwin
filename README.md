@@ -4,7 +4,10 @@ A digital twin of a real signalized intersection, built automatically from a 56 
 video and simulated in [SUMO](https://eclipse.dev/sumo/) through TraCI. The twin is used to
 train and test a reinforcement learning (RL) traffic signal controller.
 
-Nothing in `outputs/` or `results/` is committed. Every network, signal plan, parameter set,
+**Live dashboard:** [digitaltwinai.streamlit.app](https://digitaltwinai.streamlit.app/) shows the results of one
+full pipeline run (served from the `live-dashboard` branch).
+
+Nothing in `outputs/` or `results/` is committed to `main`. Every network, signal plan, parameter set,
 metric, model, image and video is produced by the code from `data/input.mp4` on your machine.
 
 ```
