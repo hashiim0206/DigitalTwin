@@ -232,6 +232,15 @@ Design details, every known limitation and the reasoning behind each choice are 
 | `Port 8501 is not available` | A dashboard is already running; open http://localhost:8501. `4_dashboard.bat` now picks the next free port by itself. |
 | `rtree not available` warning | Harmless. |
 
+## Publication & Authors
+
+This project is based on work published at ASCE ICTD 2026 ([DOI: 10.1061/9780784487013.001](https://ascelibrary.org/doi/10.1061/9780784487013.001); the `v1-ictd2026` tag marks the version from that paper):
+
+- Hashiim Mohammed Sheriff Sathick Batcha
+- Gnanika Siddula
+- Kim-Doang Nguyen, Ph.D.
+- Rodrigo Mesa-Arango, Ph.D.
+
 ## Data credit
 
 `data/input.mp4` is a third-party drone video from YouTube (it carries a clideo.com watermark).
