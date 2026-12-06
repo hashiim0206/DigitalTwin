@@ -1,0 +1,22 @@
+{
+  "frames_processed": 1685,
+  "mean_tracked_per_frame": 29.6,
+  "mean_detections_per_frame": 37.0,
+  "detections_by_source": {
+    "yolo": 40553,
+    "yolo_rot90": 4708,
+    "motion": 17086
+  },
+  "raw_tracks": 1379,
+  "duplicates_merged": 8,
+  "fragments_joined": 502,
+  "junction_fragments_joined": 34,
+  "queued_redetections_joined": 6,
+  "junction_crossings_joined": 24,
+  "dropped_short": 43,
+  "dropped_no_od": 34,
+  "vehicles": 439,
+  "standing_vehicles": 40,
+  "track_seconds_median": 3.8,
+  "track_seconds_p90": 10.31
+}

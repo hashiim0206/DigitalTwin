@@ -1,0 +1,37 @@
+{
+  "method": "Optuna TPE, replay of the video with the observed signal, time-aligned position error vs real vehicles",
+  "trials": 50,
+  "defaults": {
+    "accel": 2.6,
+    "decel": 4.5,
+    "sigma": 0.5,
+    "minGap": 2.5,
+    "tau": 1.0,
+    "speedFactor": 1.0
+  },
+  "best_params": {
+    "accel": 3.35,
+    "decel": 4.621,
+    "sigma": 0.144,
+    "minGap": 1.52,
+    "tau": 0.826,
+    "speedFactor": 1.18
+  },
+  "params_at_search_bound": [
+    "minGap"
+  ],
+  "defaults_on_new_seeds": {
+    "objective_m": 41.372310614521375,
+    "speed_error_mps": 11.191177669543356,
+    "position_error_m": 16.67578311143057,
+    "median_error_m": 10.435200388627187,
+    "missing_share": 0.17368166424770198
+  },
+  "calibrated_on_new_seeds": {
+    "objective_m": 39.03536905480771,
+    "speed_error_mps": 10.260259218914932,
+    "position_error_m": 15.961085881308827,
+    "median_error_m": 9.940090272474086,
+    "missing_share": 0.1819061441702951
+  }
+}

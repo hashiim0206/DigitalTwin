@@ -1,0 +1,161 @@
+{
+  "forecast": {
+    "3s": {
+      "twin": {
+        "within_5m_pct": 51.4,
+        "within_10m_pct": 70.4,
+        "median_error_m": 4.5,
+        "samples": 459
+      },
+      "constant_velocity_baseline": {
+        "within_5m_pct": 71.2,
+        "within_10m_pct": 81.0,
+        "median_error_m": 0.5,
+        "samples": 459
+      }
+    },
+    "5s": {
+      "twin": {
+        "within_5m_pct": 57.9,
+        "within_10m_pct": 77.5,
+        "median_error_m": 3.5,
+        "samples": 378
+      },
+      "constant_velocity_baseline": {
+        "within_5m_pct": 77.0,
+        "within_10m_pct": 84.9,
+        "median_error_m": 0.7,
+        "samples": 378
+      }
+    }
+  },
+  "synced": {
+    "within_5m_pct": 96.3,
+    "within_10m_pct": 98.3,
+    "median_error_m": 0.0,
+    "samples": 5175
+  },
+  "free_run_56s": {
+    "within_5m_pct": 29.5,
+    "within_10m_pct": 40.9,
+    "median_error_m": 9.9,
+    "samples": 6201
+  },
+  "flow": {
+    "movements": [
+      {
+        "movement": "east->north",
+        "video": 31,
+        "twin": 40.0,
+        "geh": 12.11
+      },
+      {
+        "movement": "east->south",
+        "video": 9,
+        "twin": 16.7,
+        "geh": 17.16
+      },
+      {
+        "movement": "east->west",
+        "video": 34,
+        "twin": 33.3,
+        "geh": 0.92
+      },
+      {
+        "movement": "north->east",
+        "video": 14,
+        "twin": 14.0,
+        "geh": 0.0
+      },
+      {
+        "movement": "north->south",
+        "video": 31,
+        "twin": 26.0,
+        "geh": 7.51
+      },
+      {
+        "movement": "north->west",
+        "video": 4,
+        "twin": 4.0,
+        "geh": 0.0
+      },
+      {
+        "movement": "south->east",
+        "video": 9,
+        "twin": 6.0,
+        "geh": 8.78
+      },
+      {
+        "movement": "south->north",
+        "video": 1,
+        "twin": 3.0,
+        "geh": 11.34
+      },
+      {
+        "movement": "west->east",
+        "video": 49,
+        "twin": 42.7,
+        "geh": 7.5
+      },
+      {
+        "movement": "west->north",
+        "video": 6,
+        "twin": 11.7,
+        "geh": 15.29
+      },
+      {
+        "movement": "west->south",
+        "video": 19,
+        "twin": 18.0,
+        "geh": 1.86
+      }
+    ],
+    "movements_geh_below_5_pct": 36.4,
+    "total_through_junction": {
+      "video": 207,
+      "twin": 215.3
+    },
+    "queue_reach_per_approach": {
+      "north": {
+        "video_mean_m": 1.1,
+        "twin_mean_m": 4.2,
+        "mean_abs_diff_m": 3.4,
+        "correlation_over_time": 0.37
+      },
+      "south": {
+        "video_mean_m": 0.0,
+        "twin_mean_m": 0.1,
+        "mean_abs_diff_m": 0.1,
+        "correlation_over_time": null
+      },
+      "east": {
+        "video_mean_m": 23.9,
+        "twin_mean_m": 21.4,
+        "mean_abs_diff_m": 11.3,
+        "correlation_over_time": -0.11
+      },
+      "west": {
+        "video_mean_m": 23.6,
+        "twin_mean_m": 19.0,
+        "mean_abs_diff_m": 13.5,
+        "correlation_over_time": -0.28
+      }
+    },
+    "moving_speed_median_mps": {
+      "video": 17.0,
+      "twin": 9.3
+    },
+    "note": "Movements count vehicles that left their approach road within the clip. Queue reach = distance from the stop line to the farthest standing car, within the video frame."
+  },
+  "coverage": {
+    "tracked_vehicles": 439,
+    "simulated_vehicles": 439,
+    "linked_redetections": 0,
+    "tracked_vehicles_simulated_pct": 100.0
+  },
+  "seeds": [
+    101,
+    202,
+    303
+  ]
+}

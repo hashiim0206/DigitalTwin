@@ -1,0 +1,7 @@
+# Dependencies for the hosted dashboard only (Streamlit Community Cloud).
+# The full project uses requirements.txt in the repository root.
+streamlit>=1.50.0
+altair>=5.0.0
+pandas>=2.0.0
+numpy>=1.24.0
+pyyaml>=6.0

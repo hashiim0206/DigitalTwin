@@ -1,0 +1,9 @@
+{
+  "history_ticks": 10,
+  "horizon_ticks": 30,
+  "train_samples": 3360,
+  "val_samples": 840,
+  "lstm_val_mae": 1.3615,
+  "persistence_val_mae": 4.5351,
+  "beats_persistence": true
+}
