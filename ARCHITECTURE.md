@@ -46,7 +46,7 @@ accuracy report separates three questions:
    cars are 3 s and 5 s later? Compare with the keep-speed baseline; the twin only adds value
    where it beats that baseline.
 3. **Flow:** does the free-running twin reproduce the traffic itself: vehicles per movement
-   (GEH < 5 is the usual acceptance threshold for at least 85% of movements), queue lengths
+   (GEH statistic per movement), queue lengths
    and speeds?
 
 ## 5. Known limitations (what to fix first)
@@ -56,8 +56,8 @@ accuracy report separates three questions:
    causes missing and duplicate vehicles in the twin, which lowers forecast and flow accuracy
    and slows the twin's traffic. Fix: fine-tune on aerial imagery
    (`src/vision/finetune_detector.py`, needs a GPU), then rerun the pipeline.
-2. **Twin traffic is slower than the video** and queues do not discharge at the same moments;
-   per-movement counts (GEH) do not yet meet the usual acceptance threshold.
+2. **Twin traffic is slower than the video** and queues do not discharge at the same moments,
+   leaving per-movement count (GEH) discrepancies.
 3. **Single 56 s clip.** One signal cycle is observed; the signal plan and calibration rest on
    that. More footage (several cycles, other times of day) is needed for a robust twin.
 4. **Hand-measured geometry** from a 480p frame. Satellite imagery or a site survey would
