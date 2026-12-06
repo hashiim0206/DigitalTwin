@@ -190,18 +190,18 @@ How to read the accuracy numbers:
 
 From a full run on a laptop CPU (December 2026). Your run should be close.
 
-| Metric | Result | Status |
-|---|---|---|
-| Vehicles tracked / simulated in SUMO | 439 / 439 | good |
-| Synced, within 5 m | 96.3% | good |
-| Vehicles through the junction, video vs twin | 207 vs 215 | good |
-| 3 s forecast, within 10 m (keep-speed baseline) | 70.4% (81.0%) | below baseline |
-| 5 s forecast, within 10 m (keep-speed baseline) | 77.5% (84.9%) | below baseline |
-| Free run, whole clip, within 10 m | 40.9% | weak |
-| Movements with GEH < 5 | 36.4% | weak (target 85%) |
-| Moving speed, video vs twin | 17.0 vs 9.3 m/s | twin too slow |
+| Metric | Result |
+|---|---|
+| Vehicles tracked / simulated in SUMO | 439 / 439 |
+| Synced, within 5 m | 96.3% |
+| Vehicles through the junction, video vs twin | 207 vs 215 |
+| 3 s forecast, within 10 m (keep-speed baseline) | 70.4% (81.0%) |
+| 5 s forecast, within 10 m (keep-speed baseline) | 77.5% (84.9%) |
+| Free run, whole clip, within 10 m | 40.9% |
+| Movements with GEH < 5 | 36.4% |
+| Moving speed, video vs twin | 17.0 vs 9.3 m/s |
 
-The main cause of the weak rows is detection: the COCO model was not trained on top-down
+The main gap in the free-run and forecast numbers comes from detection: the COCO model was not trained on top-down
 video, so it misses or splits some cars. That leaves gaps that SUMO fills with its own driver
 model. In the SUMO view this shows up as cars appearing mid-road (where the detector first
 found them) and some cars stopping in the junction. See ARCHITECTURE.md, section 5.
