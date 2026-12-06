@@ -64,7 +64,8 @@ demo = os.path.join(OUT, 'demo.mp4')
 
 st.title("Intersection Digital Twin")
 st.caption("A SUMO digital twin of a real signalized intersection, built from drone video "
-           "and controlled through TraCI, for testing RL signal control.")
+           "and controlled through TraCI, for testing RL signal control. "
+           "[Code on GitHub](https://github.com/hashiim0206/digitaltwin)")
 
 tabs = st.tabs(["Overview", "Vision", "Network & Signal", "Twin Accuracy", "Traffic Flow",
                 "Calibration", "RL Control"])
